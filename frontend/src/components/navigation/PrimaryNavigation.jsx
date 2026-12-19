@@ -1,0 +1,61 @@
+import { ArrowUpRight, Bell, GraduationCap, LogOut, Menu, Moon, Sun, UserRound, X } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { Link, NavLink, useLocation } from 'react-router-dom'
+import { useTheme } from '../../hooks/useTheme.js'
+import { useAuth } from '../../hooks/useAuth.js'
+import api from '../../services/api.js'
+import toast from 'react-hot-toast'
+
+const publicLinks = [
+  ['Home', '/'], ['About', '/about'], ['Alumni', '/alumni'], ['Events', '/events'], ['Jobs', '/jobs'],
+]
+
+function PrimaryNavigation() {
+  const [isOpen, setIsOpen] = useState(false)
+  const location = useLocation()
+  const { theme, toggleTheme } = useTheme()
+  const { user, logout } = useAuth()
+  const [unread, setUnread] = useState(0)
+  const linkClass = ({ isActive }) => `nav-link${isActive ? ' nav-link--active' : ''}`
+  const closeMenu = () => setIsOpen(false)
+
+  useEffect(() => {
+    if (!user) return undefined
+    let active = true
+    const load = () => api.get('/notifications', { params: { limit: 1 } }).then(({ data }) => { if (active) setUnread(data.unread ?? 0) }).catch(() => {})
+    load()
+    const timer = setInterval(load, 60000)
+    return () => { active = false; clearInterval(timer) }
+  }, [user])
+
+  async function handleLogout() {
+    try { await logout(); closeMenu() } catch { toast.error('Could not log out right now.') }
+  }
+
+  return (
+    <header className="site-header">
+      <div className="site-header__inner container">
+        <Link className="brand" to="/" onClick={closeMenu} aria-label="Northstar Alumni home">
+          <span className="brand__mark"><GraduationCap size={21} strokeWidth={2.1} /></span>
+          <span className="brand__name">Northstar <span>Alumni</span></span>
+        </Link>
+        <button className="icon-button nav-toggle" aria-controls="primary-navigation" aria-expanded={isOpen} aria-label={isOpen ? 'Close menu' : 'Open menu'} onClick={() => setIsOpen((open) => !open)} type="button">
+          {isOpen ? <X size={20} /> : <Menu size={20} />}
+        </button>
+        <nav className={`site-nav${isOpen ? ' site-nav--open' : ''}`} id="primary-navigation" aria-label="Primary navigation" key={location.pathname}>
+          <div className="site-nav__links">
+            {publicLinks.map(([label, to], index) => <NavLink className={linkClass} end={index === 0} key={to} to={to} onClick={closeMenu}>{label}</NavLink>)}
+          </div>
+          <div className="site-nav__actions">
+            <button className="icon-button theme-toggle" type="button" onClick={toggleTheme} aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`} title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}>
+              {theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
+            </button>
+            {user ? <><Link className="nav-login" to="/dashboard" onClick={closeMenu}>My community</Link><Link className="nav-notifications" to="/notifications" aria-label={`Notifications${unread ? `, ${unread} unread` : ''}`} onClick={closeMenu}><Bell size={18} />{unread > 0 && <span>{unread > 9 ? '9+' : unread}</span>}</Link><Link className="nav-user" to={`/profile/${user.id}`} onClick={closeMenu}><UserRound size={15} /><span>My profile</span></Link><button className="nav-logout" type="button" onClick={handleLogout}><LogOut size={15} /> Log out</button></> : <><Link className="nav-login" to="/login" onClick={closeMenu}>Log in</Link><Link className="button button--primary button--small nav-join" to="/join" onClick={closeMenu}>Join the network <ArrowUpRight size={15} /></Link></>}
+          </div>
+        </nav>
+      </div>
+    </header>
+  )
+}
+
+export default PrimaryNavigation

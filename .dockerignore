@@ -1,0 +1,17 @@
+**/node_modules
+**/.git
+.git
+.env
+**/.env
+.env.*
+**/.env.*
+!**/.env.example
+backend/.env.docker
+**/logs
+**/*.log
+**/coverage
+**/uploads
+**/dist
+**/build
+frontend/*
+!frontend/package.json

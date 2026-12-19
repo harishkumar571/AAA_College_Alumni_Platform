@@ -1,0 +1,352 @@
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "debian-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  STUDENT
+  STAFF
+  ALUMNI
+  ADMIN
+}
+
+enum ConnectionStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
+  WITHDRAWN
+}
+
+enum ListingStatus {
+  DRAFT
+  PUBLISHED
+  CLOSED
+}
+
+enum MentorshipStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
+  COMPLETED
+}
+
+enum ReportStatus {
+  OPEN
+  REVIEWING
+  RESOLVED
+  DISMISSED
+}
+
+enum PostCategory {
+  NORMAL
+  JOB
+  INTERNSHIP
+  HACKATHON
+  WEBINAR
+  EVENT
+  MEDIA
+}
+
+enum PermissionStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  REVOKED
+}
+
+enum MediaType {
+  IMAGE
+  VIDEO
+  DOCUMENT
+}
+
+enum NotificationType {
+  PERMISSION_REQUEST
+  PERMISSION_UPDATE
+  POST_INTERACTION
+  ANNOUNCEMENT
+  CONNECTION_REQUEST
+  MENTORSHIP_UPDATE
+  MESSAGE
+}
+
+model User {
+  id                         String              @id @default(uuid()) @db.Uuid
+  email                      String              @unique
+  passwordHash               String
+  name                       String
+  role                       UserRole            @default(STUDENT)
+  canPublish                 Boolean             @default(false)
+  alumniVerified             Boolean             @default(false)
+  headline                   String?
+  bio                        String?
+  department                 String?
+  graduationYear             Int?
+  location                   String?
+  company                    String?
+  jobTitle                   String?
+  website                    String?
+  profileImageUrl            String?
+  coverImageUrl              String?
+  createdAt                  DateTime            @default(now())
+  updatedAt                  DateTime            @updatedAt
+  posts                      Post[]
+  comments                   Comment[]
+  likes                      Like[]
+  savedPosts                 SavedPost[]
+  permissionRequests         PermissionRequest[] @relation("RequestingStudent")
+  reviewedRequests           PermissionRequest[] @relation("ReviewingStaff")
+  media                      Media[]
+  notifications              Notification[]      @relation("NotificationRecipient")
+  sentNotifications          Notification[]      @relation("NotificationActor")
+  connectionRequestsSent     Connection[]        @relation("ConnectionSender")
+  connectionRequestsReceived Connection[]        @relation("ConnectionRecipient")
+  eventsCreated              Event[]             @relation("EventCreator")
+  eventRegistrations         EventRegistration[]
+  jobsCreated                Job[]               @relation("JobCreator")
+  mentorshipRequestsSent     MentorshipRequest[] @relation("MentorshipMentee")
+  mentorshipRequestsReceived MentorshipRequest[] @relation("MentorshipMentor")
+  messagesSent               Message[]           @relation("MessageSender")
+  reportsFiled               Report[]            @relation("ReportAuthor")
+  reportsReviewed            Report[]            @relation("ReportReviewer")
+  messagesReceived           Message[]           @relation("MessageRecipient")
+  sessions                   AuthSession[]
+
+  @@index([role, alumniVerified, graduationYear])
+  @@index([department, graduationYear])
+  @@index([company])
+}
+
+model Post {
+  id          String       @id @default(uuid()) @db.Uuid
+  authorId    String       @db.Uuid
+  category    PostCategory @default(NORMAL)
+  title       String?
+  body        String
+  isModerated Boolean      @default(false)
+  moderatedAt DateTime?
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+  author      User         @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  comments    Comment[]
+  likes       Like[]
+  savedBy     SavedPost[]
+  media       Media[]
+  reports     Report[]
+
+  @@index([authorId, createdAt])
+  @@index([category, createdAt])
+}
+
+model Comment {
+  id        String   @id @default(uuid()) @db.Uuid
+  postId    String   @db.Uuid
+  authorId  String   @db.Uuid
+  body      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  post      Post     @relation(fields: [postId], references: [id], onDelete: Cascade)
+  author    User     @relation(fields: [authorId], references: [id], onDelete: Cascade)
+
+  @@index([postId, createdAt])
+}
+
+model Like {
+  id        String   @id @default(uuid()) @db.Uuid
+  postId    String   @db.Uuid
+  userId    String   @db.Uuid
+  createdAt DateTime @default(now())
+  post      Post     @relation(fields: [postId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([postId, userId])
+}
+
+model SavedPost {
+  id        String   @id @default(uuid()) @db.Uuid
+  postId    String   @db.Uuid
+  userId    String   @db.Uuid
+  createdAt DateTime @default(now())
+  post      Post     @relation(fields: [postId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([postId, userId])
+}
+
+model PermissionRequest {
+  id         String           @id @default(uuid()) @db.Uuid
+  studentId  String           @db.Uuid
+  reviewerId String?          @db.Uuid
+  status     PermissionStatus @default(PENDING)
+  reason     String?
+  reviewNote String?
+  reviewedAt DateTime?
+  createdAt  DateTime         @default(now())
+  updatedAt  DateTime         @updatedAt
+  student    User             @relation("RequestingStudent", fields: [studentId], references: [id], onDelete: Cascade)
+  reviewer   User?            @relation("ReviewingStaff", fields: [reviewerId], references: [id], onDelete: SetNull)
+
+  @@index([studentId, status])
+}
+
+model Media {
+  id          String    @id @default(uuid()) @db.Uuid
+  ownerId     String    @db.Uuid
+  postId      String?   @db.Uuid
+  type        MediaType
+  url         String
+  publicId    String?
+  contentType String?
+  sizeBytes   Int?
+  createdAt   DateTime  @default(now())
+  owner       User      @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  post        Post?     @relation(fields: [postId], references: [id], onDelete: SetNull)
+
+  @@index([postId])
+}
+
+model Notification {
+  id          String           @id @default(uuid()) @db.Uuid
+  recipientId String           @db.Uuid
+  actorId     String?          @db.Uuid
+  type        NotificationType
+  message     String
+  readAt      DateTime?
+  createdAt   DateTime         @default(now())
+  recipient   User             @relation("NotificationRecipient", fields: [recipientId], references: [id], onDelete: Cascade)
+  actor       User?            @relation("NotificationActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([recipientId, createdAt])
+}
+
+model Connection {
+  id          String           @id @default(uuid()) @db.Uuid
+  senderId    String           @db.Uuid
+  recipientId String           @db.Uuid
+  status      ConnectionStatus @default(PENDING)
+  message     String?
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+  sender      User             @relation("ConnectionSender", fields: [senderId], references: [id], onDelete: Cascade)
+  recipient   User             @relation("ConnectionRecipient", fields: [recipientId], references: [id], onDelete: Cascade)
+
+  @@unique([senderId, recipientId])
+  @@index([recipientId, status, createdAt])
+  @@index([senderId, status, createdAt])
+}
+
+model Event {
+  id              String              @id @default(uuid()) @db.Uuid
+  creatorId       String              @db.Uuid
+  title           String
+  description     String
+  location        String?
+  startsAt        DateTime
+  endsAt          DateTime?
+  registrationUrl String?
+  status          ListingStatus       @default(PUBLISHED)
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
+  creator         User                @relation("EventCreator", fields: [creatorId], references: [id], onDelete: Cascade)
+  registrations   EventRegistration[]
+
+  @@index([status, startsAt])
+  @@index([creatorId, createdAt])
+}
+
+model EventRegistration {
+  id        String   @id @default(uuid()) @db.Uuid
+  eventId   String   @db.Uuid
+  userId    String   @db.Uuid
+  createdAt DateTime @default(now())
+  event     Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([eventId, userId])
+  @@index([userId, createdAt])
+}
+
+model Job {
+  id             String        @id @default(uuid()) @db.Uuid
+  creatorId      String        @db.Uuid
+  title          String
+  company        String
+  description    String
+  location       String?
+  employmentType String?
+  applicationUrl String?
+  isInternship   Boolean       @default(false)
+  status         ListingStatus @default(PUBLISHED)
+  closesAt       DateTime?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+  creator        User          @relation("JobCreator", fields: [creatorId], references: [id], onDelete: Cascade)
+
+  @@index([status, isInternship, createdAt])
+  @@index([company])
+}
+
+model MentorshipRequest {
+  id        String           @id @default(uuid()) @db.Uuid
+  menteeId  String           @db.Uuid
+  mentorId  String           @db.Uuid
+  message   String
+  status    MentorshipStatus @default(PENDING)
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+  mentee    User             @relation("MentorshipMentee", fields: [menteeId], references: [id], onDelete: Cascade)
+  mentor    User             @relation("MentorshipMentor", fields: [mentorId], references: [id], onDelete: Cascade)
+
+  @@unique([menteeId, mentorId])
+  @@index([mentorId, status, createdAt])
+  @@index([menteeId, status, createdAt])
+}
+
+model Message {
+  id          String    @id @default(uuid()) @db.Uuid
+  senderId    String    @db.Uuid
+  recipientId String    @db.Uuid
+  body        String
+  readAt      DateTime?
+  createdAt   DateTime  @default(now())
+  sender      User      @relation("MessageSender", fields: [senderId], references: [id], onDelete: Cascade)
+  recipient   User      @relation("MessageRecipient", fields: [recipientId], references: [id], onDelete: Cascade)
+
+  @@index([senderId, recipientId, createdAt])
+  @@index([recipientId, readAt, createdAt])
+}
+
+model Report {
+  id         String       @id @default(uuid()) @db.Uuid
+  authorId   String       @db.Uuid
+  postId     String?      @db.Uuid
+  reason     String
+  status     ReportStatus @default(OPEN)
+  reviewerId String?      @db.Uuid
+  reviewNote String?
+  createdAt  DateTime     @default(now())
+  updatedAt  DateTime     @updatedAt
+  author     User         @relation("ReportAuthor", fields: [authorId], references: [id], onDelete: Cascade)
+  reviewer   User?        @relation("ReportReviewer", fields: [reviewerId], references: [id], onDelete: SetNull)
+  post       Post?        @relation(fields: [postId], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+  @@index([postId, createdAt])
+}
+
+model AuthSession {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @db.Uuid
+  tokenHash String    @unique
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
+}
