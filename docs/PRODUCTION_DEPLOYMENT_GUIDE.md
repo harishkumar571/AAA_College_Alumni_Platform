@@ -57,6 +57,7 @@ Refer to [`backend/.env.production.example`](../backend/.env.production.example)
 | `FRONTEND_URL` | `https://YOUR_VERCEL_APP.vercel.app` (exact primary Vercel origin, no trailing slash) |
 | `CORS_ORIGINS` | Optional comma-separated additional exact `https://` origins (e.g. custom domain) |
 | `ENABLE_ADMIN_PORTAL` | `false` |
+| `REGISTRATION_MODE` | `direct` *(enables direct Student, Alumni, and Staff registration matching localhost without email OTP/allowlist; set `allowlist` to enforce college allowlist + OTP)* |
 | `ALLOW_DEV_REGISTRATION_WITHOUT_OTP` | `false` *(blocked by `validateEnv` if `true` in production)* |
 | `TRUST_PROXY` | `1` *(enables `app.set('trust proxy', 1)` in production so rate limiting uses client IPs behind Render's TLS proxy)* |
 | `DATABASE_URL` | Neon PostgreSQL connection string (`?sslmode=require`) |
@@ -98,21 +99,11 @@ Refer to [`backend/.env.production.example`](../backend/.env.production.example)
 
 ---
 
-## 5. Production Authentication and Registration Blockers
+## 5. Production Authentication and Registration Configuration
 
-No authentication behavior was changed and no insecure development bypasses were enabled in Phase 4A. Current production behavior:
-
-1. **Existing Member Login (`/login`):** Ready for production once user accounts exist in Neon PostgreSQL. Preserves `STUDENT`, `ALUMNI`, and `STAFF` roles, account-status checks (`ACTIVE`, `DENIED`, `DELETED`), `httpOnly` JWT cookies, refresh rotation, and CSRF validation.
-2. **Public Registration Blocker (`/join`):**
-   - `isOpenLocalRegistrationEnabled()` in [`backend/src/config/env.js`](../backend/src/config/env.js) returns `false` unconditionally when `NODE_ENV === 'production'`.
-   - [`backend/src/services/email.service.js`](../backend/src/services/email.service.js) throws HTTP `503` in `NODE_ENV === 'production'` because no transactional email/SMTP service is configured yet.
-   - The Admin Portal is retired (`ENABLE_ADMIN_PORTAL=false`), so new `AuthorizedEmail` allowlist entries cannot be added through the web UI without re-enabling admin tools or seeding records.
-
-### Recommended Secure Registration Options (Choose Before Phase 4B)
-
-- **Option A — College Email Domain + Transactional Email OTP + Verification Review (Recommended):** Configure SMTP / Resend / SES inside `email.service.js`, enforce `@aaacet.ac.in` (or approved college domains) for direct Student sign-ups via OTP, and require either OTP + admin/staff approval or curated allowlist verification before issuing active `STAFF` or `ALUMNI` access.
-- **Option B — Pre-Approved Allowlist + Email OTP:** Re-enable `ENABLE_ADMIN_PORTAL=true` (or run a batch import script into `AuthorizedEmail`) together with configured email OTP delivery so only institution-authorized emails register with pre-assigned `STUDENT`, `ALUMNI`, or `STAFF` roles.
-- **Option C — Controlled Invite / Seeded Rollout:** Provision initial Student, Alumni, and Staff accounts directly into Neon PostgreSQL and keep public `/api/auth/register` closed until email infrastructure is ready.
+- **Existing Member Login (`/login`):** Ready for production across `STUDENT`, `ALUMNI`, and `STAFF` roles, preserving account-status enforcement (`ACTIVE`, `DENIED`, `DELETED`), `httpOnly` JWT cookies, refresh rotation, and CSRF validation.
+- **Direct Registration (`REGISTRATION_MODE=direct`):** Setting `REGISTRATION_MODE=direct` in Render environment variables explicitly enables direct self-selected **Student**, **Alumni**, and **Staff** registration matching `localhost` without changing `NODE_ENV` to `development` or enabling `ALLOW_DEV_REGISTRATION_WITHOUT_OTP`. Public `ADMIN` registration remains rejected (`400`), student accounts remain read-only (`canPublish: false`), and self-registered accounts remain unverified (`alumniVerified: false`).
+- **Switchable Allowlist + OTP Mode (`REGISTRATION_MODE=allowlist`):** If stricter institutional email allowlist + OTP gating is desired later, set `REGISTRATION_MODE=allowlist` in Render (requires configuring a production email provider inside [`backend/src/services/email.service.js`](../backend/src/services/email.service.js) and populating `AuthorizedEmail`).
 
 ---
 

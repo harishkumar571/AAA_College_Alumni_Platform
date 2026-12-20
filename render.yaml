@@ -9,6 +9,8 @@ services:
     envVars:
       - key: NODE_ENV
         value: production
+      - key: REGISTRATION_MODE
+        value: direct
       - key: ALLOW_DEV_REGISTRATION_WITHOUT_OTP
         value: "false"
       - key: ENABLE_ADMIN_PORTAL

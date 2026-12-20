@@ -11,6 +11,11 @@ const optionalOriginList = z.preprocess(
   z.string().trim().optional(),
 )
 
+const optionalRegistrationMode = z.preprocess(
+  (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+  z.enum(['direct', 'allowlist']).optional(),
+)
+
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().positive().default(5000),
@@ -22,6 +27,7 @@ const envSchema = z.object({
   JWT_SECRET: z.string().min(32),
   JWT_REFRESH_SECRET: z.string().min(32),
   JWT_EXPIRES_IN: z.string().default('1h'),
+  REGISTRATION_MODE: optionalRegistrationMode,
   ALLOW_DEV_REGISTRATION_WITHOUT_OTP: z
     .enum(['true', 'false'])
     .optional()
@@ -92,4 +98,11 @@ export function isOpenLocalRegistrationEnabled() {
     return env.ALLOW_OPEN_LOCAL_REGISTRATION === 'true'
   }
   return true
+}
+
+export function isDirectRegistrationEnabled() {
+  if (env.REGISTRATION_MODE !== undefined) {
+    return env.REGISTRATION_MODE === 'direct'
+  }
+  return isOpenLocalRegistrationEnabled()
 }

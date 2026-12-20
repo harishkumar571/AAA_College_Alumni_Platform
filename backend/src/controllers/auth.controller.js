@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import jwt from 'jsonwebtoken'
-import { env, isDevOtpBypassEnabled, isOpenLocalRegistrationEnabled } from '../config/env.js'
+import { env, isDevOtpBypassEnabled, isDirectRegistrationEnabled } from '../config/env.js'
 import { prisma } from '../config/database.js'
 import { checkRegistrationAuthorization, markAllowlistRegistered, normalizeAllowlistEmail } from '../services/allowlist.service.js'
 import { checkRegistrationEligibility, digestVerificationToken, requestRegistrationOtp, verifyRegistrationOtp } from '../services/registrationVerification.service.js'
@@ -26,11 +26,10 @@ const userFields = {
 }
 
 function shouldUseOpenRegistration(req) {
-  if (env.NODE_ENV === 'production') return false
   if (typeof req.app?.locals?.openRegistrationOverride === 'boolean') {
     return req.app.locals.openRegistrationOverride
   }
-  return isOpenLocalRegistrationEnabled()
+  return isDirectRegistrationEnabled()
 }
 const digest = (value) => createHash('sha256').update(value).digest('hex')
 const cookieOptions = { httpOnly: true, secure: env.NODE_ENV === 'production', sameSite: 'strict', path: '/' }
@@ -62,7 +61,11 @@ export function registrationConfig(req, res) {
     otpRequired: !openRegistration && !devBypass,
     openRegistration,
     allowedRoles: openRegistration ? ['STUDENT', 'ALUMNI', 'STAFF'] : undefined,
-    mode: openRegistration ? 'open_local' : devBypass ? 'development_bypass' : 'email_otp',
+    mode: openRegistration
+      ? (env.NODE_ENV === 'production' ? 'production_direct' : 'open_local')
+      : devBypass
+        ? 'development_bypass'
+        : 'email_otp',
   })
 }
 
