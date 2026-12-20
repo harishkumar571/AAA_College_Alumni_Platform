@@ -21,7 +21,17 @@ export function createApp({
   openRegistration,
 } = {}) {
   const app = express()
+  const trustProxyHops = env.TRUST_PROXY ?? (env.NODE_ENV === 'production' ? 1 : 0)
+  if (trustProxyHops > 0) {
+    app.set('trust proxy', trustProxyHops)
+  }
+
   const allowedOrigins = new Set([env.FRONTEND_URL])
+  if (env.CORS_ORIGINS) {
+    for (const origin of env.CORS_ORIGINS.split(',').map((item) => item.trim()).filter(Boolean)) {
+      allowedOrigins.add(origin)
+    }
+  }
   if (enableAdminPortal) {
     allowedOrigins.add(env.ADMIN_URL)
   }

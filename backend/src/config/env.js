@@ -6,11 +6,18 @@ const optionalCredential = z.preprocess(
   z.string().trim().min(1).optional(),
 )
 
+const optionalOriginList = z.preprocess(
+  (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+  z.string().trim().optional(),
+)
+
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().positive().default(5000),
   FRONTEND_URL: z.string().url().default('http://localhost:5173'),
+  CORS_ORIGINS: optionalOriginList,
   ADMIN_URL: z.string().url().default('http://localhost:5175'),
+  TRUST_PROXY: z.coerce.number().int().min(0).max(5).optional(),
   DATABASE_URL: z.string().min(1),
   JWT_SECRET: z.string().min(32),
   JWT_REFRESH_SECRET: z.string().min(32),
