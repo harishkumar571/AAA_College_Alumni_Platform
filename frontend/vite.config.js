@@ -17,9 +17,6 @@ export default defineConfig({
     port: 5173,
     strictPort: true,
   },
-  devtools: {
-    // Remove this `apply` property to enable devtools for build as well
-    apply: 'serve',
-  },
+  devtools: false,
   plugins: [react(), tailwindcss()],
 })

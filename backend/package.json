@@ -12,7 +12,8 @@
     "db:dev": "prisma migrate dev",
     "db:validate": "prisma validate",
     "cloudinary:check": "node scripts/check-cloudinary.js",
-    "cloudinary:upload-smoke": "node scripts/smoke-cloudinary-upload.js"
+    "cloudinary:upload-smoke": "node scripts/smoke-cloudinary-upload.js",
+    "admin:bootstrap": "node scripts/bootstrap-admin.js"
   },
   "dependencies": {
     "@prisma/client": "^6.19.3",

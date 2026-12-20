@@ -1,4 +1,5 @@
 import { prisma } from '../config/database.js'
+import { getAllowlistSummary } from '../services/allowlist.service.js'
 import { AppError } from '../utils/AppError.js'
 
 export async function listUsers(req, res) {
@@ -8,7 +9,22 @@ export async function listUsers(req, res) {
   const search = typeof req.query.search === 'string' ? req.query.search.trim().slice(0, 80) : ''
   const where = { ...(role ? { role } : {}), ...(search ? { OR: [{ name: { contains: search, mode: 'insensitive' } }, { email: { contains: search, mode: 'insensitive' } }] } : {}) }
   const [data, total] = await Promise.all([
-    prisma.user.findMany({ where, select: { id: true, name: true, email: true, role: true, alumniVerified: true, canPublish: true, createdAt: true }, orderBy: { createdAt: 'desc' }, skip: (page - 1) * limit, take: limit }),
+    prisma.user.findMany({
+      where,
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        role: true,
+        alumniVerified: true,
+        canPublish: true,
+        createdAt: true,
+        allowlistEntry: { select: { id: true, status: true, grantedAt: true, registeredAt: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+      skip: (page - 1) * limit,
+      take: limit,
+    }),
     prisma.user.count({ where }),
   ])
   res.json({ data, pagination: { page, limit, total, pages: Math.ceil(total / limit) } })
@@ -32,13 +48,18 @@ export async function verifyAlumni(req, res) {
 }
 
 export async function platformMetrics(_req, res) {
-  const [students, alumni, staff, posts, openReports, pendingPermissions] = await Promise.all([
+  const [students, alumni, unverifiedAlumni, staff, admins, posts, jobs, events, openReports, pendingPermissions, allowlist] = await Promise.all([
     prisma.user.count({ where: { role: 'STUDENT' } }),
     prisma.user.count({ where: { role: 'ALUMNI', alumniVerified: true } }),
+    prisma.user.count({ where: { role: 'ALUMNI', alumniVerified: false } }),
     prisma.user.count({ where: { role: { in: ['STAFF', 'ADMIN'] } } }),
+    prisma.user.count({ where: { role: 'ADMIN' } }),
     prisma.post.count({ where: { isModerated: false } }),
+    prisma.job.count(),
+    prisma.event.count(),
     prisma.report.count({ where: { status: { in: ['OPEN', 'REVIEWING'] } } }),
     prisma.permissionRequest.count({ where: { status: 'PENDING' } }),
+    getAllowlistSummary(),
   ])
-  res.json({ data: { students, alumni, staff, posts, openReports, pendingPermissions } })
+  res.json({ data: { students, alumni, unverifiedAlumni, staff, admins, posts, jobs, events, openReports, pendingPermissions, allowlist } })
 }

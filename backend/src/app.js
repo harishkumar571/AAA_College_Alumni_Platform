@@ -13,13 +13,21 @@ import opportunitiesRoutes from './routes/opportunities.routes.js'
 import profileRoutes from './routes/profile.routes.js'
 import networkRoutes from './routes/network.routes.js'
 import adminRoutes from './routes/admin.routes.js'
+import adminAuthRoutes from './routes/adminAuth.routes.js'
 import notificationsRoutes from './routes/notifications.routes.js'
 
 const app = express()
+const allowedOrigins = new Set([env.FRONTEND_URL, env.ADMIN_URL])
 
 app.disable('x-powered-by')
 app.use(helmet())
-app.use(cors({ origin: env.FRONTEND_URL, credentials: true }))
+app.use(cors({
+  origin(origin, callback) {
+    if (!origin || allowedOrigins.has(origin)) return callback(null, true)
+    return callback(null, false)
+  },
+  credentials: true,
+}))
 app.use(express.json({ limit: '1mb' }))
 app.use(cookieParser())
 app.use('/api/health', healthRoutes)
@@ -29,6 +37,7 @@ app.use('/api/posts', postsRoutes)
 app.use('/api', opportunitiesRoutes)
 app.use('/api/profiles', profileRoutes)
 app.use('/api/network', networkRoutes)
+app.use('/api/admin/auth', adminAuthRoutes)
 app.use('/api/admin', adminRoutes)
 app.use('/api/notifications', notificationsRoutes)
 app.use('/api/media', mediaRoutes)

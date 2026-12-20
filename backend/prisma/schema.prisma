@@ -75,6 +75,11 @@ enum NotificationType {
   MESSAGE
 }
 
+enum AllowlistStatus {
+  ACTIVE
+  REVOKED
+}
+
 model User {
   id                         String              @id @default(uuid()) @db.Uuid
   email                      String              @unique
@@ -116,6 +121,10 @@ model User {
   reportsReviewed            Report[]            @relation("ReportReviewer")
   messagesReceived           Message[]           @relation("MessageRecipient")
   sessions                   AuthSession[]
+  grantedEmailAllowlists     AuthorizedEmail[]   @relation("AllowlistGrantedBy")
+  revokedEmailAllowlists     AuthorizedEmail[]   @relation("AllowlistRevokedBy")
+  restoredEmailAllowlists    AuthorizedEmail[]   @relation("AllowlistRestoredBy")
+  allowlistEntry             AuthorizedEmail?    @relation("AllowlistRegisteredUser")
 
   @@index([role, alumniVerified, graduationYear])
   @@index([department, graduationYear])
@@ -349,4 +358,28 @@ model AuthSession {
   user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, expiresAt])
+}
+
+model AuthorizedEmail {
+  id               String          @id @default(uuid()) @db.Uuid
+  email            String          @unique
+  assignedRole     UserRole
+  status           AllowlistStatus @default(ACTIVE)
+  grantedById      String?         @db.Uuid
+  revokedById      String?         @db.Uuid
+  restoredById     String?         @db.Uuid
+  registeredUserId String?         @unique @db.Uuid
+  grantedAt        DateTime        @default(now())
+  revokedAt        DateTime?
+  restoredAt       DateTime?
+  registeredAt     DateTime?
+  updatedAt        DateTime        @updatedAt
+
+  grantedBy      User? @relation("AllowlistGrantedBy", fields: [grantedById], references: [id], onDelete: SetNull)
+  revokedBy      User? @relation("AllowlistRevokedBy", fields: [revokedById], references: [id], onDelete: SetNull)
+  restoredBy     User? @relation("AllowlistRestoredBy", fields: [restoredById], references: [id], onDelete: SetNull)
+  registeredUser User? @relation("AllowlistRegisteredUser", fields: [registeredUserId], references: [id], onDelete: SetNull)
+
+  @@index([status, assignedRole, grantedAt])
+  @@index([registeredUserId])
 }
