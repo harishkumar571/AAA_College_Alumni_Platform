@@ -8,7 +8,13 @@ import Card from '../components/ui/Card.jsx'
 import EmptyState from '../components/ui/EmptyState.jsx'
 import api from '../services/api.js'
 
-const routeFor = (item) => item.type === 'MESSAGE' ? '/messages' : ['CONNECTION_REQUEST', 'MENTORSHIP_UPDATE'].includes(item.type) ? '/mentorship' : item.type.startsWith('PERMISSION') ? '/admin' : '/dashboard'
+const routeFor = (item) => {
+  if (item.type === 'MESSAGE') return '/messages'
+  if (item.type === 'CONNECTION_REQUEST') return item.actor?.id ? `/profile/${item.actor.id}` : '/dashboard'
+  if (item.type === 'MENTORSHIP_UPDATE') return '/mentorship'
+  if (item.type.startsWith('PERMISSION')) return '/admin'
+  return '/dashboard'
+}
 
 function NotificationsPage() {
   const [items, setItems] = useState([])

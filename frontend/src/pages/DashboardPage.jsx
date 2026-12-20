@@ -27,6 +27,10 @@ function DashboardPage() {
   const [body, setBody] = useState('')
   const [requestReason, setRequestReason] = useState('')
   const [requestSent, setRequestSent] = useState(false)
+  const [connectionState, setConnectionState] = useState({ userId: null, count: null, error: false })
+  const connectionsLoading = connectionState.userId !== user.id
+  const connectionsError = !connectionsLoading && connectionState.error
+  const connectionCount = connectionState.count
 
   const publisher = user.role === 'STAFF' || user.role === 'ADMIN' || (user.role === 'ALUMNI' && user.alumniVerified) || (user.role === 'STUDENT' && user.canPublish)
   const profileComplete = useMemo(() => [user.name, user.headline, user.department, user.graduationYear, user.location, user.profileImageUrl].filter(Boolean).length, [user])
@@ -47,6 +51,24 @@ function DashboardPage() {
     api.get('/public/events', { params: { limit: 3 } }).then(({ data }) => setEvents(data.data ?? [])).catch(() => setEvents([]))
     api.get('/public/jobs', { params: { limit: 3 } }).then(({ data }) => setJobs(data.data ?? [])).catch(() => setJobs([]))
   }, [])
+
+  useEffect(() => {
+    let active = true
+    api.get('/network/connections')
+      .then(({ data }) => {
+        if (!active) return
+        setConnectionState({
+          userId: user.id,
+          count: Array.isArray(data.data) ? data.data.length : 0,
+          error: false,
+        })
+      })
+      .catch(() => {
+        if (!active) return
+        setConnectionState({ userId: user.id, count: null, error: true })
+      })
+    return () => { active = false }
+  }, [user.id])
 
   async function publish(event) {
     event.preventDefault()
@@ -69,7 +91,7 @@ function DashboardPage() {
 
   return <main className="dashboard-page container page-enter"><div className="dashboard-heading"><div><p className="section-heading__eyebrow">Your community</p><h1>Good to see you, {user.name.split(' ')[0]}.</h1><p>Here’s what’s happening across your college network.</p></div><Badge tone={user.role === 'ALUMNI' && !user.alumniVerified ? 'amber' : 'blue'}>{displayRole}</Badge></div>
     <div className="dashboard-grid">
-      <aside className="dashboard-left"><Card className="profile-summary"><div className="profile-summary__cover" /><Avatar className="profile-summary__avatar" name={user.name} src={user.profileImageUrl} size="large" /><div className="profile-summary__body"><Link to={`/profile/${user.id}`}><h2>{user.name}</h2></Link><p>{user.headline || `${displayRole[0].toUpperCase()}${displayRole.slice(1)} · Northstar Alumni Network`}</p>{user.department && <small>{user.department}{user.graduationYear ? ` · Class of ${user.graduationYear}` : ''}</small>}<div className="profile-progress"><div><span>Profile strength</span><strong>{Math.round(profileComplete / 6 * 100)}%</strong></div><span className="progress-track"><i style={{ width: `${profileComplete / 6 * 100}%` }} /></span><Link to={`/profile/${user.id}`}>Complete your profile <span aria-hidden="true">→</span></Link></div></div><div className="profile-summary__footer"><Link to={`/profile/${user.id}`}><UsersRound size={15} /> View profile</Link><span><strong>0</strong> connections</span></div></Card>
+      <aside className="dashboard-left"><Card className="profile-summary"><div className="profile-summary__cover" /><Avatar className="profile-summary__avatar" name={user.name} src={user.profileImageUrl} size="large" /><div className="profile-summary__body"><Link to={`/profile/${user.id}`}><h2>{user.name}</h2></Link><p>{user.headline || `${displayRole[0].toUpperCase()}${displayRole.slice(1)} · Northstar Alumni Network`}</p>{user.department && <small>{user.department}{user.graduationYear ? ` · Class of ${user.graduationYear}` : ''}</small>}<div className="profile-progress"><div><span>Profile strength</span><strong>{Math.round(profileComplete / 6 * 100)}%</strong></div><span className="progress-track"><i style={{ width: `${profileComplete / 6 * 100}%` }} /></span><Link to={`/profile/${user.id}`}>Complete your profile <span aria-hidden="true">→</span></Link></div></div><div className="profile-summary__footer"><Link to={`/profile/${user.id}`}><UsersRound size={15} /> View profile</Link>{connectionsLoading ? <span>Loading…</span> : connectionsError ? <span>Connections unavailable</span> : <span><strong>{connectionCount}</strong> {connectionCount === 1 ? 'connection' : 'connections'}</span>}</div></Card>
         <Card className="quick-links"><h3>Quick links</h3><Link to="/alumni"><UsersRound size={16} /> Alumni directory</Link><Link to="/events"><CalendarDays size={16} /> Events</Link><Link to="/jobs"><BriefcaseBusiness size={16} /> Career opportunities</Link><Link to="/saved"><Bookmark size={16} /> Saved posts</Link><Link to="/mentorship"><HeartHandshake size={16} /> Mentorship</Link><Link to="/messages"><Send size={16} /> Messages</Link>{['STAFF', 'ADMIN'].includes(user.role) && <Link to="/admin"><ShieldCheck size={16} /> Admin dashboard</Link>}</Card>
       </aside>
 

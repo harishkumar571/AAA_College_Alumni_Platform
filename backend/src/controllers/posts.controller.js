@@ -1,5 +1,8 @@
+import { PostCategory } from '@prisma/client'
 import { prisma } from '../config/database.js'
 import { AppError } from '../utils/AppError.js'
+
+const validPostCategories = new Set(Object.values(PostCategory))
 
 const postInclude = {
   author: { select: { id: true, name: true, role: true, headline: true, department: true, graduationYear: true, profileImageUrl: true, alumniVerified: true } },
@@ -11,7 +14,11 @@ const postInclude = {
 export async function listPosts(req, res) {
   const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1)
   const limit = Math.min(30, Math.max(1, Number.parseInt(req.query.limit, 10) || 15))
-  const category = req.query.category
+  const rawCategory = req.validated?.query?.category ?? req.query.category
+  const category = typeof rawCategory === 'string' && rawCategory.trim() === '' ? undefined : rawCategory
+  if (category !== undefined && !validPostCategories.has(category)) {
+    throw new AppError('Invalid post category', 400)
+  }
   const where = { ...(category ? { category } : {}), isModerated: false }
   const [items, total] = await Promise.all([
     prisma.post.findMany({ where, include: { ...postInclude, savedBy: { where: { userId: req.user.sub }, select: { id: true } } }, orderBy: { createdAt: 'desc' }, skip: (page - 1) * limit, take: limit }),
@@ -53,18 +60,24 @@ export async function deletePost(req, res) {
 }
 
 export async function toggleLike(req, res) {
-  const post = await prisma.post.findUnique({ where: { id: req.params.postId }, select: { id: true, isModerated: true } })
+  const post = await prisma.post.findUnique({ where: { id: req.params.postId }, select: { id: true, authorId: true, isModerated: true } })
   if (!post || post.isModerated) throw new AppError('Post not found', 404)
   const where = { postId_userId: { postId: post.id, userId: req.user.sub } }
   const existing = await prisma.like.findUnique({ where })
   if (existing) {
-    await prisma.like.delete({ where: { id: existing.id } })
+    await prisma.like.deleteMany({ where: { postId: post.id, userId: req.user.sub } })
     return res.json({ data: { liked: false } })
   }
   try {
-    await prisma.like.create({ data: { postId: post.id, userId: req.user.sub } })
-    if (post.authorId !== req.user.sub) await prisma.notification.create({ data: { recipientId: post.authorId, actorId: req.user.sub, type: 'POST_INTERACTION', message: 'liked your post' } })
-  } catch (error) { if (error.code !== 'P2002') throw error }
+    await prisma.$transaction(async (tx) => {
+      await tx.like.create({ data: { postId: post.id, userId: req.user.sub } })
+      if (post.authorId !== req.user.sub) {
+        await tx.notification.create({ data: { recipientId: post.authorId, actorId: req.user.sub, type: 'POST_INTERACTION', message: 'liked your post' } })
+      }
+    })
+  } catch (error) {
+    if (error.code !== 'P2002') throw error
+  }
   res.json({ data: { liked: true } })
 }
 

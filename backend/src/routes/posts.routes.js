@@ -1,3 +1,4 @@
+import { PostCategory } from '@prisma/client'
 import { Router } from 'express'
 import { z } from 'zod'
 import { addComment, createPermissionRequest, createPost, deletePost, listComments, listPosts, listSavedPosts, reportPost, reviewPermissionRequest, reviewReport, toggleLike, toggleSave } from '../controllers/posts.controller.js'
@@ -6,8 +7,10 @@ import { requireCsrf } from '../middleware/csrf.js'
 import { validate } from '../middleware/validate.js'
 
 const router = Router()
+const postCategories = Object.values(PostCategory)
 const idParams = z.object({ params: z.object({ postId: z.string().uuid() }) })
-const createSchema = z.object({ body: z.object({ category: z.enum(['NORMAL', 'JOB', 'INTERNSHIP', 'HACKATHON', 'WEBINAR', 'EVENT', 'MEDIA']).default('NORMAL'), title: z.string().trim().max(180).optional(), body: z.string().trim().min(1).max(5000) }) })
+const listPostsSchema = z.object({ query: z.object({ category: z.preprocess((value) => (typeof value === 'string' && value.trim() === '' ? undefined : value), z.enum(postCategories).optional()) }) })
+const createSchema = z.object({ body: z.object({ category: z.enum(postCategories).default('NORMAL'), title: z.string().trim().max(180).optional(), body: z.string().trim().min(1).max(5000) }) })
 const commentSchema = z.object({ body: z.object({ body: z.string().trim().min(1).max(2000) }) })
 const reportSchema = z.object({ body: z.object({ reason: z.string().trim().min(3).max(1000) }) })
 const requestSchema = z.object({ body: z.object({ reason: z.string().trim().min(10).max(2000) }) })
@@ -16,7 +19,7 @@ const reportReviewSchema = z.object({ params: z.object({ reportId: z.string().uu
 
 router.use(authenticate)
 router.get('/saved', listSavedPosts)
-router.get('/', listPosts)
+router.get('/', validate(listPostsSchema), listPosts)
 router.post('/', requireCsrf, validate(createSchema), createPost)
 router.post('/permissions', requireCsrf, validate(requestSchema), createPermissionRequest)
 router.patch('/permissions/:requestId/review', requireCsrf, authorize('STAFF', 'ADMIN'), validate(permissionReviewSchema), reviewPermissionRequest)

@@ -4,6 +4,7 @@ import { getProfile, updateProfile } from '../controllers/profile.controller.js'
 import { authenticate } from '../middleware/auth.js'
 import { requireCsrf } from '../middleware/csrf.js'
 import { validate } from '../middleware/validate.js'
+import { httpUrlSchema } from '../utils/validation.js'
 
 const router = Router()
 const profileSchema = z.object({ body: z.object({
@@ -15,9 +16,9 @@ const profileSchema = z.object({ body: z.object({
   location: z.string().trim().max(120).nullable().optional(),
   company: z.string().trim().max(120).nullable().optional(),
   jobTitle: z.string().trim().max(120).nullable().optional(),
-  website: z.string().url().max(500).nullable().optional(),
-  profileImageUrl: z.string().url().max(1000).nullable().optional(),
-  coverImageUrl: z.string().url().max(1000).nullable().optional(),
+  website: httpUrlSchema(500).nullable().optional(),
+  profileImageUrl: httpUrlSchema(1000).nullable().optional(),
+  coverImageUrl: httpUrlSchema(1000).nullable().optional(),
 }).strict() })
 
 router.use(authenticate)
