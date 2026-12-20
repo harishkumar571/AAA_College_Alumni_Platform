@@ -24,6 +24,18 @@ function authHeaders(withCsrf = true) {
   return headers
 }
 
+function activeAuthSessionStub() {
+  return {
+    findUnique: async ({ where }) => ({
+      id: where.id,
+      userId,
+      revokedAt: null,
+      expiresAt: new Date(Date.now() + 60_000),
+      user: { id: userId, role: 'ALUMNI', alumniVerified: true, accountStatus: 'ACTIVE' },
+    }),
+  }
+}
+
 function stubPrisma(t, overrides) {
   for (const [key, value] of Object.entries(overrides)) {
     const hadOwn = Object.hasOwn(prisma, key)
@@ -142,6 +154,7 @@ test('listPosts rejects invalid category query with 400 and accepts valid PostCa
   )
 
   stubPrisma(t, {
+    authSession: activeAuthSessionStub(),
     post: {
       findMany: async () => [],
       count: async () => 0,
@@ -160,7 +173,11 @@ test('listPosts rejects invalid category query with 400 and accepts valid PostCa
   })
 })
 
-test('POST /api/media/images requires CSRF token before processing uploads', async () => {
+test('POST /api/media/images requires CSRF token before processing uploads', async (t) => {
+  stubPrisma(t, {
+    authSession: activeAuthSessionStub(),
+  })
+
   await withTestServer(async (baseUrl) => {
     const missingCsrf = await fetch(`${baseUrl}/api/media/images`, {
       method: 'POST',
@@ -178,6 +195,7 @@ test('POST /api/media/images requires CSRF token before processing uploads', asy
 
 test('profile, event, and job routes allow only http/https URLs while keeping fields optional', async (t) => {
   stubPrisma(t, {
+    authSession: activeAuthSessionStub(),
     user: {
       update: async ({ data }) => ({ id: userId, ...data }),
       findUnique: async () => ({ role: 'ALUMNI', alumniVerified: true, canPublish: true }),

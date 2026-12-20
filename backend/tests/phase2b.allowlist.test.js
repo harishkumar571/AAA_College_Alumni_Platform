@@ -1,15 +1,16 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import test from 'node:test'
-import app from '../src/app.js'
+import { createApp } from '../src/app.js'
 import { prisma } from '../src/config/database.js'
 import { checkRegistrationAuthorization, markAllowlistRegistered } from '../src/services/allowlist.service.js'
 import { hashPassword } from '../src/utils/password.js'
 import { signAccessToken } from '../src/utils/tokens.js'
 
 async function withTestServer(fn) {
+  const testApp = createApp({ enableAdminPortal: true })
   const server = await new Promise((resolve) => {
-    const instance = app.listen(0, '127.0.0.1', () => resolve(instance))
+    const instance = testApp.listen(0, '127.0.0.1', () => resolve(instance))
   })
   const { port } = server.address()
   try {

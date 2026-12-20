@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
 import test from 'node:test'
-import app from '../src/app.js'
+import { createApp } from '../src/app.js'
 import { prisma } from '../src/config/database.js'
 import { hashPassword } from '../src/utils/password.js'
 import { signAccessToken, signRefreshToken } from '../src/utils/tokens.js'
@@ -26,8 +26,9 @@ function stubPrisma(t, overrides) {
 }
 
 async function withTestServer(fn) {
+  const testApp = createApp({ enableAdminPortal: true })
   const server = await new Promise((resolve) => {
-    const instance = app.listen(0, '127.0.0.1', () => resolve(instance))
+    const instance = testApp.listen(0, '127.0.0.1', () => resolve(instance))
   })
   const { port } = server.address()
   try {
@@ -120,14 +121,34 @@ test('session isolation blocks member tokens on admin portal and admin tokens on
     user: { id: adminId, email: 'admin@example.edu', name: 'Admin', role: 'ADMIN', createdAt: new Date() },
   }
 
+  const studentSid = randomUUID()
+  const alumniSid = randomUUID()
+  const sessions = {
+    [sessionId]: activeSession,
+    [studentSid]: {
+      id: studentSid,
+      userId: studentId,
+      expiresAt: new Date(Date.now() + 60_000),
+      revokedAt: null,
+      user: { id: studentId, role: 'STUDENT', alumniVerified: false, accountStatus: 'ACTIVE' },
+    },
+    [alumniSid]: {
+      id: alumniSid,
+      userId: alumniId,
+      expiresAt: new Date(Date.now() + 60_000),
+      revokedAt: null,
+      user: { id: alumniId, role: 'ALUMNI', alumniVerified: true, accountStatus: 'ACTIVE' },
+    },
+  }
+
   stubPrisma(t, {
     authSession: {
-      findUnique: async ({ where }) => (where.id === sessionId ? activeSession : null),
+      findUnique: async ({ where }) => sessions[where.id] ?? null,
     },
   })
 
-  const studentMemberToken = signAccessToken({ id: studentId, role: 'STUDENT', alumniVerified: false }, randomUUID(), 'member')
-  const alumniMemberToken = signAccessToken({ id: alumniId, role: 'ALUMNI', alumniVerified: true }, randomUUID(), 'member')
+  const studentMemberToken = signAccessToken({ id: studentId, role: 'STUDENT', alumniVerified: false }, studentSid, 'member')
+  const alumniMemberToken = signAccessToken({ id: alumniId, role: 'ALUMNI', alumniVerified: true }, alumniSid, 'member')
   const adminPortalToken = signAccessToken({ id: adminId, role: 'ADMIN', alumniVerified: false }, sessionId, 'admin')
 
   await withTestServer(async (baseUrl) => {

@@ -2,10 +2,12 @@ import { prisma } from '../config/database.js'
 import { AppError } from '../utils/AppError.js'
 
 async function assertPublisher(userId) {
-  const user = await prisma.user.findUnique({ where: { id: userId }, select: { role: true, alumniVerified: true, canPublish: true } })
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { role: true, accountStatus: true } })
   if (!user) throw new AppError('Authentication required', 401)
-  if (user.role === 'STUDENT' && !user.canPublish) throw new AppError('Publishing access must be approved by college staff', 403)
-  if (user.role === 'ALUMNI' && !user.alumniVerified) throw new AppError('Alumni verification is required before publishing', 403)
+  if (user.accountStatus !== undefined && user.accountStatus !== 'ACTIVE') throw new AppError('Your account is not active', 403)
+  if (!['ALUMNI', 'STAFF'].includes(user.role)) {
+    throw new AppError('Only active alumni and staff accounts can publish opportunities or events', 403)
+  }
 }
 
 export async function createEvent(req, res) {
@@ -30,7 +32,7 @@ export async function createJob(req, res) {
 export async function closeJob(req, res) {
   const job = await prisma.job.findUnique({ where: { id: req.params.jobId } })
   if (!job) throw new AppError('Opportunity not found', 404)
-  if (job.creatorId !== req.user.sub && !['STAFF', 'ADMIN'].includes(req.user.role)) throw new AppError('You cannot update this opportunity', 403)
+  if (job.creatorId !== req.user.sub && req.user.role !== 'ADMIN') throw new AppError('You cannot update this opportunity', 403)
   const updated = await prisma.job.update({ where: { id: job.id }, data: { status: 'CLOSED' } })
   res.json({ data: updated })
 }

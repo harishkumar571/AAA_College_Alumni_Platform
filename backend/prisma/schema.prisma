@@ -80,14 +80,30 @@ enum AllowlistStatus {
   REVOKED
 }
 
+enum AccountStatus {
+  ACTIVE
+  DENIED
+  DELETED
+}
+
 model User {
   id                         String              @id @default(uuid()) @db.Uuid
   email                      String              @unique
   passwordHash               String
   name                       String
   role                       UserRole            @default(STUDENT)
+  accountStatus              AccountStatus       @default(ACTIVE)
   canPublish                 Boolean             @default(false)
   alumniVerified             Boolean             @default(false)
+  emailVerifiedAt            DateTime?
+  accessDeniedAt             DateTime?
+  accessDeniedReason         String?
+  accessDeniedById           String?             @db.Uuid
+  accessRestoredAt           DateTime?
+  accessRestoredById         String?             @db.Uuid
+  deletedAt                  DateTime?
+  deletedReason              String?
+  deletedById                String?             @db.Uuid
   headline                   String?
   bio                        String?
   department                 String?
@@ -97,6 +113,7 @@ model User {
   jobTitle                   String?
   website                    String?
   profileImageUrl            String?
+  profileImagePublicId       String?
   coverImageUrl              String?
   createdAt                  DateTime            @default(now())
   updatedAt                  DateTime            @updatedAt
@@ -125,29 +142,42 @@ model User {
   revokedEmailAllowlists     AuthorizedEmail[]   @relation("AllowlistRevokedBy")
   restoredEmailAllowlists    AuthorizedEmail[]   @relation("AllowlistRestoredBy")
   allowlistEntry             AuthorizedEmail?    @relation("AllowlistRegisteredUser")
+  accessDeniedBy             User?               @relation("UserAccessDeniedBy", fields: [accessDeniedById], references: [id], onDelete: SetNull)
+  deniedMembers              User[]              @relation("UserAccessDeniedBy")
+  accessRestoredBy           User?               @relation("UserAccessRestoredBy", fields: [accessRestoredById], references: [id], onDelete: SetNull)
+  restoredMembers            User[]              @relation("UserAccessRestoredBy")
+  deletedBy                  User?               @relation("UserDeletedBy", fields: [deletedById], references: [id], onDelete: SetNull)
+  deletedMembers             User[]              @relation("UserDeletedBy")
 
   @@index([role, alumniVerified, graduationYear])
+  @@index([accountStatus, role, createdAt])
   @@index([department, graduationYear])
   @@index([company])
 }
 
 model Post {
-  id          String       @id @default(uuid()) @db.Uuid
-  authorId    String       @db.Uuid
-  category    PostCategory @default(NORMAL)
-  title       String?
-  body        String
-  isModerated Boolean      @default(false)
-  moderatedAt DateTime?
-  createdAt   DateTime     @default(now())
-  updatedAt   DateTime     @updatedAt
-  author      User         @relation(fields: [authorId], references: [id], onDelete: Cascade)
-  comments    Comment[]
-  likes       Like[]
-  savedBy     SavedPost[]
-  media       Media[]
-  reports     Report[]
+  id               String       @id @default(uuid()) @db.Uuid
+  authorId         String       @db.Uuid
+  category         PostCategory @default(NORMAL)
+  title            String?
+  body             String
+  linkedEventId    String?      @unique @db.Uuid
+  linkedJobId      String?      @unique @db.Uuid
+  clientMutationId String?
+  isModerated      Boolean      @default(false)
+  moderatedAt      DateTime?
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+  author           User         @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  linkedEvent      Event?       @relation("PostLinkedEvent", fields: [linkedEventId], references: [id], onDelete: SetNull)
+  linkedJob        Job?         @relation("PostLinkedJob", fields: [linkedJobId], references: [id], onDelete: SetNull)
+  comments         Comment[]
+  likes            Like[]
+  savedBy          SavedPost[]
+  media            Media[]
+  reports          Report[]
 
+  @@unique([authorId, clientMutationId])
   @@index([authorId, createdAt])
   @@index([category, createdAt])
 }
@@ -204,19 +234,25 @@ model PermissionRequest {
 }
 
 model Media {
-  id          String    @id @default(uuid()) @db.Uuid
-  ownerId     String    @db.Uuid
-  postId      String?   @db.Uuid
-  type        MediaType
-  url         String
-  publicId    String?
-  contentType String?
-  sizeBytes   Int?
-  createdAt   DateTime  @default(now())
-  owner       User      @relation(fields: [ownerId], references: [id], onDelete: Cascade)
-  post        Post?     @relation(fields: [postId], references: [id], onDelete: SetNull)
+  id              String    @id @default(uuid()) @db.Uuid
+  ownerId         String    @db.Uuid
+  postId          String?   @db.Uuid
+  type            MediaType
+  url             String
+  publicId        String?
+  deliveryType    String    @default("upload")
+  contentType     String?
+  sizeBytes       Int?
+  displayOrder    Int       @default(0)
+  width           Int?
+  height          Int?
+  durationSeconds Float?
+  createdAt       DateTime  @default(now())
+  owner           User      @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  post            Post?     @relation(fields: [postId], references: [id], onDelete: SetNull)
 
-  @@index([postId])
+  @@index([postId, displayOrder])
+  @@index([ownerId, postId, createdAt])
 }
 
 model Notification {
@@ -263,6 +299,7 @@ model Event {
   updatedAt       DateTime            @updatedAt
   creator         User                @relation("EventCreator", fields: [creatorId], references: [id], onDelete: Cascade)
   registrations   EventRegistration[]
+  sourcePost      Post?               @relation("PostLinkedEvent")
 
   @@index([status, startsAt])
   @@index([creatorId, createdAt])
@@ -295,6 +332,7 @@ model Job {
   createdAt      DateTime      @default(now())
   updatedAt      DateTime      @updatedAt
   creator        User          @relation("JobCreator", fields: [creatorId], references: [id], onDelete: Cascade)
+  sourcePost     Post?         @relation("PostLinkedJob")
 
   @@index([status, isInternship, createdAt])
   @@index([company])
@@ -382,4 +420,22 @@ model AuthorizedEmail {
 
   @@index([status, assignedRole, grantedAt])
   @@index([registeredUserId])
+}
+
+model EmailVerificationChallenge {
+  id                String    @id @default(uuid()) @db.Uuid
+  email             String
+  purpose           String    @default("REGISTRATION")
+  codeHash          String
+  verificationToken String?   @unique
+  attempts          Int       @default(0)
+  maxAttempts       Int       @default(5)
+  expiresAt         DateTime
+  verifiedAt        DateTime?
+  consumedAt        DateTime?
+  lastSentAt        DateTime  @default(now())
+  createdAt         DateTime  @default(now())
+
+  @@index([email, purpose, createdAt])
+  @@index([expiresAt])
 }

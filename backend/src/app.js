@@ -16,32 +16,48 @@ import adminRoutes from './routes/admin.routes.js'
 import adminAuthRoutes from './routes/adminAuth.routes.js'
 import notificationsRoutes from './routes/notifications.routes.js'
 
-const app = express()
-const allowedOrigins = new Set([env.FRONTEND_URL, env.ADMIN_URL])
+export function createApp({
+  enableAdminPortal = env.ENABLE_ADMIN_PORTAL,
+  openRegistration,
+} = {}) {
+  const app = express()
+  const allowedOrigins = new Set([env.FRONTEND_URL])
+  if (enableAdminPortal) {
+    allowedOrigins.add(env.ADMIN_URL)
+  }
 
-app.disable('x-powered-by')
-app.use(helmet())
-app.use(cors({
-  origin(origin, callback) {
-    if (!origin || allowedOrigins.has(origin)) return callback(null, true)
-    return callback(null, false)
-  },
-  credentials: true,
-}))
-app.use(express.json({ limit: '1mb' }))
-app.use(cookieParser())
-app.use('/api/health', healthRoutes)
-app.use('/api/auth', authRoutes)
-app.use('/api/public', publicRoutes)
-app.use('/api/posts', postsRoutes)
-app.use('/api', opportunitiesRoutes)
-app.use('/api/profiles', profileRoutes)
-app.use('/api/network', networkRoutes)
-app.use('/api/admin/auth', adminAuthRoutes)
-app.use('/api/admin', adminRoutes)
-app.use('/api/notifications', notificationsRoutes)
-app.use('/api/media', mediaRoutes)
-app.use(notFoundHandler)
-app.use(errorHandler)
+  if (typeof openRegistration === 'boolean') {
+    app.locals.openRegistrationOverride = openRegistration
+  }
 
+  app.disable('x-powered-by')
+  app.use(helmet())
+  app.use(cors({
+    origin(origin, callback) {
+      if (!origin || allowedOrigins.has(origin)) return callback(null, true)
+      return callback(null, false)
+    },
+    credentials: true,
+  }))
+  app.use(express.json({ limit: '1mb' }))
+  app.use(cookieParser())
+  app.use('/api/health', healthRoutes)
+  app.use('/api/auth', authRoutes)
+  app.use('/api/public', publicRoutes)
+  app.use('/api/posts', postsRoutes)
+  app.use('/api', opportunitiesRoutes)
+  app.use('/api/profiles', profileRoutes)
+  app.use('/api/network', networkRoutes)
+  if (enableAdminPortal) {
+    app.use('/api/admin/auth', adminAuthRoutes)
+    app.use('/api/admin', adminRoutes)
+  }
+  app.use('/api/notifications', notificationsRoutes)
+  app.use('/api/media', mediaRoutes)
+  app.use(notFoundHandler)
+  app.use(errorHandler)
+  return app
+}
+
+const app = createApp()
 export default app

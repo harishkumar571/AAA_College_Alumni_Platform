@@ -15,10 +15,37 @@ const envSchema = z.object({
   JWT_SECRET: z.string().min(32),
   JWT_REFRESH_SECRET: z.string().min(32),
   JWT_EXPIRES_IN: z.string().default('1h'),
+  ALLOW_DEV_REGISTRATION_WITHOUT_OTP: z
+    .enum(['true', 'false'])
+    .optional()
+    .default('false')
+    .transform((value) => value === 'true'),
+  ALLOW_OPEN_LOCAL_REGISTRATION: z
+    .enum(['true', 'false'])
+    .optional(),
+  ENABLE_ADMIN_PORTAL: z
+    .enum(['true', 'false'])
+    .optional()
+    .default('false')
+    .transform((value) => value === 'true'),
   CLOUDINARY_CLOUD_NAME: optionalCredential,
   CLOUDINARY_API_KEY: optionalCredential,
   CLOUDINARY_API_SECRET: optionalCredential,
 }).superRefine((values, context) => {
+  if (values.NODE_ENV === 'production' && values.ALLOW_DEV_REGISTRATION_WITHOUT_OTP) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['ALLOW_DEV_REGISTRATION_WITHOUT_OTP'],
+      message: 'ALLOW_DEV_REGISTRATION_WITHOUT_OTP cannot be enabled in production',
+    })
+  }
+  if (values.NODE_ENV === 'production' && values.ALLOW_OPEN_LOCAL_REGISTRATION === 'true') {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['ALLOW_OPEN_LOCAL_REGISTRATION'],
+      message: 'ALLOW_OPEN_LOCAL_REGISTRATION cannot be enabled in production',
+    })
+  }
   const cloudinaryFields = [
     values.CLOUDINARY_CLOUD_NAME,
     values.CLOUDINARY_API_KEY,
@@ -35,10 +62,27 @@ const envSchema = z.object({
   }
 })
 
-const parsed = envSchema.safeParse(process.env)
+export function validateEnv(rawEnv) {
+  return envSchema.safeParse(rawEnv)
+}
+
+const parsed = validateEnv(process.env)
 if (!parsed.success) {
   console.error('Invalid environment configuration:', parsed.error.issues.map(({ path, message }) => `${path.join('.')}: ${message}`).join('; '))
   process.exit(1)
 }
 
 export const env = parsed.data
+
+export function isDevOtpBypassEnabled() {
+  if (env.NODE_ENV === 'production') return false
+  return Boolean(env.ALLOW_DEV_REGISTRATION_WITHOUT_OTP)
+}
+
+export function isOpenLocalRegistrationEnabled() {
+  if (env.NODE_ENV === 'production') return false
+  if (env.ALLOW_OPEN_LOCAL_REGISTRATION !== undefined) {
+    return env.ALLOW_OPEN_LOCAL_REGISTRATION === 'true'
+  }
+  return true
+}

@@ -1,6 +1,5 @@
-const buckets = new Map()
-
 export function rateLimit({ windowMs = 15 * 60 * 1000, limit = 10 } = {}) {
+  const buckets = new Map()
   return (req, res, next) => {
     const now = Date.now()
     const key = req.ip ?? req.socket.remoteAddress ?? 'unknown'

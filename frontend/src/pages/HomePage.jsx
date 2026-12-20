@@ -1,4 +1,4 @@
-﻿import { ArrowRight, ArrowUpRight, BriefcaseBusiness, CalendarDays, MessagesSquare, UsersRound } from 'lucide-react'
+import { ArrowRight, ArrowUpRight, BriefcaseBusiness, CalendarDays, MessagesSquare, UsersRound } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import CollegeBrand from '../components/navigation/CollegeBrand.jsx'
@@ -53,7 +53,7 @@ function CommunityStats() {
     <section className="network-stats" aria-label="Community statistics">
       <div className="container">
         <h2>Community at a glance</h2>
-        {stats.status === 'ready' ? <dl>{[['alumni', 'Verified alumni'], ['opportunities', 'Open opportunities'], ['upcomingEvents', 'Upcoming events']].map(([key, label]) =>
+        {stats.status === 'ready' ? <dl>{[['alumni', 'Alumni members'], ['opportunities', 'Open opportunities'], ['upcomingEvents', 'Upcoming events']].map(([key, label]) =>
           <div key={key}><dt>{label}</dt><dd>{stats.data[key].toLocaleString()}</dd></div>
         )}</dl> : <DataFeedback state={stats} subject="community totals" />}
       </div>
@@ -86,12 +86,14 @@ export default function HomePage() {
   return (
     <>
       <main className="alumni-home" ref={root}>
-        <section className="editorial-hero container">
-          <p className="institution-label">The AAACET Alumni Network</p>
-          <h1>Your college journey continues <em>beyond graduation.</em></h1>
-          <p className="hero-statement">One college. A lifetime of connections.</p>
-          <p className="hero-intro">Reconnect with alumni, discover career opportunities, find mentors, and build your professional future with the AAACET community.</p>
-          <div className="hero-links">{action}<Button as={Link} to="/alumni" variant="secondary">Explore Alumni</Button></div>
+        <section className="editorial-hero">
+          <div className="editorial-hero__inner container">
+            <p className="institution-label">The AAACET Alumni Network</p>
+            <h1>Your college journey continues <em>beyond graduation.</em></h1>
+            <p className="hero-statement">One college. A lifetime of connections.</p>
+            <p className="hero-intro">Reconnect with alumni, discover career opportunities, find mentors, and build your professional future with the AAACET community.</p>
+            <div className="hero-links">{action}<Button as={Link} to="/alumni" variant="secondary">Explore Alumni</Button></div>
+          </div>
         </section>
         <CommunityStats />
         <section className="home-section container reveal">

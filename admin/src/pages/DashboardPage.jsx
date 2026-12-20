@@ -1,4 +1,5 @@
 import {
+  Archive,
   BriefcaseBusiness,
   CalendarDays,
   CheckCircle2,
@@ -6,9 +7,11 @@ import {
   Clock,
   FileText,
   GraduationCap,
+  History,
   MailCheck,
   RefreshCw,
   ShieldCheck,
+  ShieldOff,
   UsersRound,
 } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
@@ -98,16 +101,40 @@ export default function DashboardPage() {
   const accountCards = metrics
     ? [
         {
-          label: 'Registered Students',
-          value: metrics.students,
-          sub: 'Existing + allowlist student accounts',
+          label: 'Registered Members',
+          value: metrics.registeredMembers ?? 0,
+          sub: `${metrics.allowlist?.registered ?? 0} allowlist · ${metrics.legacyAccounts ?? 0} legacy`,
           icon: UsersRound,
         },
         {
-          label: 'Verified Alumni Accounts',
+          label: 'Active Students',
+          value: metrics.students,
+          sub: 'ACTIVE status student accounts',
+          icon: UsersRound,
+        },
+        {
+          label: 'Active Alumni',
           value: metrics.alumni,
-          sub: `${metrics.unverifiedAlumni ?? 0} pending verification`,
+          sub: `${metrics.unverifiedAlumni ?? 0} pending legacy verification`,
           icon: GraduationCap,
+        },
+        {
+          label: 'Access-Denied Members',
+          value: metrics.deniedMembers ?? 0,
+          sub: 'Suspended accounts (sessions revoked)',
+          icon: ShieldOff,
+        },
+        {
+          label: 'Deleted Members',
+          value: metrics.deletedMembers ?? 0,
+          sub: 'Soft-deleted historical records',
+          icon: Archive,
+        },
+        {
+          label: 'Legacy Accounts',
+          value: metrics.legacyAccounts ?? 0,
+          sub: 'Pre-allowlist accounts (preserved)',
+          icon: History,
         },
         {
           label: 'Staff & Admins',
@@ -262,8 +289,8 @@ export default function DashboardPage() {
             <span className="admin-badge admin-badge--implemented">Active</span>
           </div>
           <p style={{ margin: '0 0 1rem', color: 'var(--ink-soft)', fontSize: '0.9rem' }}>
-            Authorize specific Student and Alumni email addresses in PostgreSQL, filter registration status, and
-            revoke or restore unused onboarding permissions. Public registration enforcement arrives in Phase 2C.
+            Public member registration is restricted to active allowlist emails with single-use OTP verification. Manage
+            permissions, revoke unused entries, and inspect member statuses from PostgreSQL.
           </p>
           <Link className="admin-btn admin-btn--primary" to="/email-access">
             Open Email Access Management

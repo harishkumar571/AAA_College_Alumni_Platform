@@ -4,7 +4,7 @@ export async function listNotifications(req, res) {
   const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1)
   const limit = Math.min(50, Math.max(1, Number.parseInt(req.query.limit, 10) || 20))
   const [data, unread] = await Promise.all([
-    prisma.notification.findMany({ where: { recipientId: req.user.sub }, include: { actor: { select: { id: true, name: true, profileImageUrl: true } } }, orderBy: { createdAt: 'desc' }, skip: (page - 1) * limit, take: limit }),
+    prisma.notification.findMany({ where: { recipientId: req.user.sub }, include: { actor: { select: { id: true, name: true, role: true, profileImageUrl: true } } }, orderBy: { createdAt: 'desc' }, skip: (page - 1) * limit, take: limit }),
     prisma.notification.count({ where: { recipientId: req.user.sub, readAt: null } }),
   ])
   res.json({ data, unread, pagination: { page, limit } })

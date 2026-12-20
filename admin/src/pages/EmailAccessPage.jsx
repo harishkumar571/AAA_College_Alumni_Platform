@@ -191,8 +191,8 @@ export default function EmailAccessPage() {
           <p className="admin-eyebrow">Onboarding Governance</p>
           <h1>Email Access Management</h1>
           <p>
-            Authorize specific Student and Alumni email addresses in PostgreSQL prior to Phase 2C registration
-            enforcement.
+            Authorize specific Student and Alumni email addresses in PostgreSQL. Public member registration enforces
+            active allowlist permissions and email ownership OTP verification.
           </p>
         </div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.65rem' }}>
@@ -210,9 +210,10 @@ export default function EmailAccessPage() {
       <div className="admin-notice" role="status">
         <Info size={18} style={{ flexShrink: 0, marginTop: '2px', color: 'var(--gold)' }} />
         <div>
-          <strong>Phase 2B Allowlist Active · Phase 2C Registration Enforcement Pending:</strong> Authorized
-          emails are persisted in PostgreSQL here, while public self-registration remains transitional until
-          allowlist enforcement and email OTP verification are connected in Phase 2C.
+          <strong>Allowlist Registration Enforcement Active:</strong> Public member registration requires an
+          ACTIVE, unclaimed administrator allowlist entry. When development-only OTP bypass is enabled without an SMTP
+          provider, eligible users proceed directly after email authorization check; production deployments always
+          enforce email ownership OTP verification.
         </div>
       </div>
 

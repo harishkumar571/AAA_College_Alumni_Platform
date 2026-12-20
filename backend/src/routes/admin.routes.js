@@ -1,6 +1,7 @@
 import { Router } from 'express'
 import { z } from 'zod'
 import { listAdminQueue, listUsers, platformMetrics, verifyAlumni } from '../controllers/admin.controller.js'
+import { denyMemberAccess, getMemberProfile, restoreMemberAccess, softDeleteMember } from '../controllers/adminMembers.controller.js'
 import { grantAllowlist, listAllowlist, restoreAllowlist, revokeAllowlist, updateAllowlistRole } from '../controllers/allowlist.controller.js'
 import { env } from '../config/env.js'
 import { authenticate, authenticateAdmin, authorize } from '../middleware/auth.js'
@@ -32,6 +33,12 @@ const updateRoleSchema = z.object({
   body: z.object({ role: allowlistRoleSchema }),
 })
 const allowlistActionSchema = z.object({ params: allowlistIdParams })
+const memberIdParams = z.object({ userId: z.string().uuid() })
+const memberProfileSchema = z.object({ params: memberIdParams })
+const memberReasonSchema = z.object({
+  params: memberIdParams,
+  body: z.object({ reason: z.string().trim().min(5, 'Reason must be at least 5 characters').max(500) }),
+})
 
 function isAdminPortalRequest(req) {
   return req.get('origin') === env.ADMIN_URL || Boolean(req.cookies?.adminAccessToken)
@@ -59,6 +66,11 @@ router.post('/allowlist', authenticateAdmin, requireAdminCsrf, validate(grantAll
 router.patch('/allowlist/:allowlistId/role', authenticateAdmin, requireAdminCsrf, validate(updateRoleSchema), updateAllowlistRole)
 router.patch('/allowlist/:allowlistId/revoke', authenticateAdmin, requireAdminCsrf, validate(allowlistActionSchema), revokeAllowlist)
 router.patch('/allowlist/:allowlistId/restore', authenticateAdmin, requireAdminCsrf, validate(allowlistActionSchema), restoreAllowlist)
+
+router.get('/members/:userId', authenticateAdmin, validate(memberProfileSchema), getMemberProfile)
+router.patch('/members/:userId/deny', authenticateAdmin, requireAdminCsrf, validate(memberReasonSchema), denyMemberAccess)
+router.patch('/members/:userId/restore', authenticateAdmin, requireAdminCsrf, validate(memberProfileSchema), restoreMemberAccess)
+router.patch('/members/:userId/delete', authenticateAdmin, requireAdminCsrf, validate(memberReasonSchema), softDeleteMember)
 
 router.use(authenticateAdminOrStaff)
 router.get('/metrics', platformMetrics)

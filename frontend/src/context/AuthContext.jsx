@@ -2,15 +2,30 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import api from '../services/api.js'
 import { AuthContext } from './auth-context.js'
 
+let bootstrapSessionPromise = null
+
+function loadInitialSession() {
+  if (!bootstrapSessionPromise) {
+    bootstrapSessionPromise = api.get('/auth/csrf')
+      .then(() => api.post('/auth/refresh'))
+      .then(({ data }) => data.user)
+      .finally(() => {
+        setTimeout(() => {
+          bootstrapSessionPromise = null
+        }, 1000)
+      })
+  }
+  return bootstrapSessionPromise
+}
+
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null)
   const [isLoading, setIsLoading] = useState(true)
 
   useEffect(() => {
     let active = true
-    api.get('/auth/csrf')
-      .then(() => api.post('/auth/refresh'))
-      .then(({ data }) => { if (active) setUser(data.user) })
+    loadInitialSession()
+      .then((sessionUser) => { if (active) setUser(sessionUser) })
       .catch(() => { if (active) setUser(null) })
       .finally(() => { if (active) setIsLoading(false) })
     return () => { active = false }

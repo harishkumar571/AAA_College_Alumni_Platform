@@ -1,14 +1,66 @@
 import { PostCategory } from '@prisma/client'
 import { prisma } from '../config/database.js'
+import { mediaLimits } from '../config/mediaLimits.js'
+import { cleanupCloudinaryAssetsSafely, serializePostMedia } from '../services/media.service.js'
 import { AppError } from '../utils/AppError.js'
 
 const validPostCategories = new Set(Object.values(PostCategory))
 
 const postInclude = {
   author: { select: { id: true, name: true, role: true, headline: true, department: true, graduationYear: true, profileImageUrl: true, alumniVerified: true } },
-  media: { select: { id: true, url: true, type: true } },
+  linkedEvent: {
+    select: {
+      id: true,
+      title: true,
+      location: true,
+      startsAt: true,
+      endsAt: true,
+      registrationUrl: true,
+      status: true,
+    },
+  },
+  linkedJob: {
+    select: {
+      id: true,
+      title: true,
+      company: true,
+      location: true,
+      employmentType: true,
+      applicationUrl: true,
+      isInternship: true,
+      status: true,
+      closesAt: true,
+    },
+  },
+  media: {
+    orderBy: { displayOrder: 'asc' },
+    select: {
+      id: true,
+      type: true,
+      url: true,
+      publicId: true,
+      deliveryType: true,
+      contentType: true,
+      sizeBytes: true,
+      displayOrder: true,
+      width: true,
+      height: true,
+      durationSeconds: true,
+    },
+  },
   _count: { select: { likes: true, comments: true } },
   likes: { select: { userId: true } },
+}
+
+function serializePost(post, viewerId) {
+  return {
+    ...post,
+    media: (post.media || []).map(serializePostMedia),
+    likedByMe: Array.isArray(post.likes) ? post.likes.some((like) => like.userId === viewerId) : false,
+    savedByMe: Array.isArray(post.savedBy) ? post.savedBy.length > 0 : false,
+    likes: undefined,
+    savedBy: undefined,
+  }
 }
 
 export async function listPosts(req, res) {
@@ -24,16 +76,136 @@ export async function listPosts(req, res) {
     prisma.post.findMany({ where, include: { ...postInclude, savedBy: { where: { userId: req.user.sub }, select: { id: true } } }, orderBy: { createdAt: 'desc' }, skip: (page - 1) * limit, take: limit }),
     prisma.post.count({ where }),
   ])
-  res.json({ data: items.map((post) => ({ ...post, likedByMe: post.likes.some((like) => like.userId === req.user.sub), savedByMe: post.savedBy.length > 0, likes: undefined, savedBy: undefined })), pagination: { page, limit, total, pages: Math.ceil(total / limit) } })
+  res.json({ data: items.map((post) => serializePost(post, req.user.sub)), pagination: { page, limit, total, pages: Math.ceil(total / limit) } })
 }
 
 export async function createPost(req, res) {
-  const user = await prisma.user.findUnique({ where: { id: req.user.sub }, select: { role: true, canPublish: true, alumniVerified: true } })
+  const user = await prisma.user.findUnique({ where: { id: req.user.sub }, select: { role: true, accountStatus: true } })
   if (!user) throw new AppError('Authentication required', 401)
-  if (user.role === 'STUDENT' && !user.canPublish) throw new AppError('Posting access must be approved by college staff', 403)
-  if (user.role === 'ALUMNI' && !user.alumniVerified) throw new AppError('Alumni verification is required before publishing', 403)
-  const post = await prisma.post.create({ data: { authorId: req.user.sub, category: req.validated.body.category, title: req.validated.body.title || null, body: req.validated.body.body }, include: postInclude })
-  res.status(201).json({ data: { ...post, likedByMe: false, likes: undefined } })
+  if (user.accountStatus !== 'ACTIVE') throw new AppError('Your account is not active', 403)
+  if (!['ALUMNI', 'STAFF'].includes(user.role)) {
+    throw new AppError('Only active alumni and staff accounts can publish community posts', 403)
+  }
+
+  const { category, title, body, mediaIds = [], clientMutationId, eventDetails, jobDetails } = req.validated.body
+  const uniqueMediaIds = [...new Set(mediaIds)]
+  if (uniqueMediaIds.length !== mediaIds.length) {
+    throw new AppError('Duplicate media attachments are not allowed', 400)
+  }
+
+  if (clientMutationId) {
+    const existingPost = await prisma.post.findUnique({
+      where: { authorId_clientMutationId: { authorId: req.user.sub, clientMutationId } },
+      include: postInclude,
+    })
+    if (existingPost) {
+      return res.status(200).json({ data: serializePost(existingPost, req.user.sub) })
+    }
+  }
+
+  const post = await prisma.$transaction(async (tx) => {
+    if (uniqueMediaIds.length > 0) {
+      const assets = await tx.media.findMany({
+        where: { id: { in: uniqueMediaIds } },
+        select: { id: true, ownerId: true, postId: true, type: true },
+      })
+
+      if (assets.length !== uniqueMediaIds.length) {
+        throw new AppError('One or more attached media items were not found', 400)
+      }
+      if (assets.some((item) => item.ownerId !== req.user.sub)) {
+        throw new AppError('You cannot attach media owned by another member', 403)
+      }
+      if (assets.some((item) => item.postId !== null)) {
+        throw new AppError('One or more media items are already attached to another post', 409)
+      }
+
+      const types = new Set(assets.map((item) => item.type))
+      if (types.size > 1) {
+        throw new AppError('Do not mix images and videos in the same post', 400)
+      }
+      if (types.has('VIDEO') && assets.length > mediaLimits.videoMaxCount) {
+        throw new AppError(`Maximum ${mediaLimits.videoMaxCount} video per post`, 400)
+      }
+      if (types.has('IMAGE') && assets.length > mediaLimits.imageMaxCount) {
+        throw new AppError(`Maximum ${mediaLimits.imageMaxCount} images per post`, 400)
+      }
+    }
+
+    let linkedEventId = null
+    let linkedJobId = null
+    let resolvedTitle = title || null
+
+    if (category === 'EVENT' && eventDetails) {
+      const createdEvent = await tx.event.create({
+        data: {
+          creatorId: req.user.sub,
+          title: eventDetails.title,
+          description: body,
+          location: eventDetails.location || null,
+          startsAt: new Date(eventDetails.startsAt),
+          endsAt: eventDetails.endsAt ? new Date(eventDetails.endsAt) : null,
+          registrationUrl: eventDetails.registrationUrl || null,
+          status: 'PUBLISHED',
+        },
+        select: { id: true },
+      })
+      linkedEventId = createdEvent.id
+      resolvedTitle = resolvedTitle || eventDetails.title
+    } else if ((category === 'JOB' || category === 'INTERNSHIP') && jobDetails) {
+      const isInternship = category === 'INTERNSHIP'
+      const employmentLabel = isInternship && jobDetails.duration
+        ? (jobDetails.employmentType ? `${jobDetails.employmentType} · ${jobDetails.duration}` : jobDetails.duration)
+        : (jobDetails.employmentType || null)
+
+      const createdJob = await tx.job.create({
+        data: {
+          creatorId: req.user.sub,
+          title: jobDetails.title,
+          company: jobDetails.company,
+          description: body,
+          location: jobDetails.location || null,
+          employmentType: employmentLabel,
+          applicationUrl: jobDetails.applicationUrl || null,
+          isInternship,
+          closesAt: jobDetails.closesAt ? new Date(jobDetails.closesAt) : null,
+          status: 'PUBLISHED',
+        },
+        select: { id: true },
+      })
+      linkedJobId = createdJob.id
+      resolvedTitle = resolvedTitle || jobDetails.title
+    }
+
+    const created = await tx.post.create({
+      data: {
+        authorId: req.user.sub,
+        category,
+        title: resolvedTitle,
+        body: body || '',
+        linkedEventId,
+        linkedJobId,
+        ...(clientMutationId ? { clientMutationId } : {}),
+      },
+    })
+
+    for (let index = 0; index < uniqueMediaIds.length; index += 1) {
+      const updated = await tx.media.updateMany({
+        where: { id: uniqueMediaIds[index], ownerId: req.user.sub, postId: null },
+        data: { postId: created.id, displayOrder: index },
+      })
+      if (updated.count !== 1) {
+        throw new AppError('Media attachment could not be claimed exclusively', 409)
+      }
+    }
+
+    return tx.post.findUnique({
+      where: { id: created.id },
+      include: postInclude,
+    })
+  })
+
+  res.status(201).json({ data: serializePost(post, req.user.sub) })
 }
 
 export async function addComment(req, res) {
@@ -51,11 +223,99 @@ export async function listComments(req, res) {
   res.json({ data: comments })
 }
 
+export async function updatePost(req, res) {
+  const [user, post] = await Promise.all([
+    prisma.user.findUnique({ where: { id: req.user.sub }, select: { role: true, accountStatus: true } }),
+    prisma.post.findUnique({
+      where: { id: req.params.postId },
+      select: { id: true, authorId: true, isModerated: true, linkedEventId: true, linkedJobId: true, body: true },
+    }),
+  ])
+  if (!user) throw new AppError('Authentication required', 401)
+  if (user.accountStatus !== 'ACTIVE') throw new AppError('Your account is not active', 403)
+  if (!post || post.isModerated) throw new AppError('Post not found', 404)
+  if (post.authorId !== req.user.sub) throw new AppError('You can only edit your own posts', 403)
+  if (!['ALUMNI', 'STAFF'].includes(user.role)) {
+    throw new AppError('Only active alumni and staff accounts can edit posts', 403)
+  }
+
+  const { title, body, eventDetails, jobDetails } = req.validated.body
+  const updated = await prisma.$transaction(async (tx) => {
+    const nextPost = await tx.post.update({
+      where: { id: post.id },
+      data: {
+        ...(title !== undefined ? { title } : {}),
+        ...(body !== undefined ? { body } : {}),
+      },
+      include: { ...postInclude, savedBy: { where: { userId: req.user.sub }, select: { id: true } } },
+    })
+
+    if (post.linkedEventId && (eventDetails || body !== undefined || title !== undefined)) {
+      await tx.event.update({
+        where: { id: post.linkedEventId },
+        data: {
+          ...(eventDetails?.title || title ? { title: eventDetails?.title || title } : {}),
+          ...(body !== undefined ? { description: body } : {}),
+          ...(eventDetails?.location !== undefined ? { location: eventDetails.location || null } : {}),
+          ...(eventDetails?.startsAt ? { startsAt: new Date(eventDetails.startsAt) } : {}),
+          ...(eventDetails?.endsAt !== undefined ? { endsAt: eventDetails.endsAt ? new Date(eventDetails.endsAt) : null } : {}),
+          ...(eventDetails?.registrationUrl !== undefined ? { registrationUrl: eventDetails.registrationUrl || null } : {}),
+        },
+      })
+    }
+
+    if (post.linkedJobId && (jobDetails || body !== undefined || title !== undefined)) {
+      await tx.job.update({
+        where: { id: post.linkedJobId },
+        data: {
+          ...(jobDetails?.title || title ? { title: jobDetails?.title || title } : {}),
+          ...(jobDetails?.company ? { company: jobDetails.company } : {}),
+          ...(body !== undefined ? { description: body } : {}),
+          ...(jobDetails?.location !== undefined ? { location: jobDetails.location || null } : {}),
+          ...(jobDetails?.employmentType !== undefined ? { employmentType: jobDetails.employmentType || null } : {}),
+          ...(jobDetails?.applicationUrl !== undefined ? { applicationUrl: jobDetails.applicationUrl || null } : {}),
+          ...(jobDetails?.closesAt !== undefined ? { closesAt: jobDetails.closesAt ? new Date(jobDetails.closesAt) : null } : {}),
+        },
+      })
+    }
+
+    return tx.post.findUnique({
+      where: { id: nextPost.id },
+      include: { ...postInclude, savedBy: { where: { userId: req.user.sub }, select: { id: true } } },
+    })
+  })
+
+  res.json({ data: serializePost(updated, req.user.sub) })
+}
+
 export async function deletePost(req, res) {
-  const post = await prisma.post.findUnique({ where: { id: req.params.postId }, select: { id: true, authorId: true } })
+  const post = await prisma.post.findUnique({
+    where: { id: req.params.postId },
+    select: {
+      id: true,
+      authorId: true,
+      linkedEventId: true,
+      linkedJobId: true,
+      media: { select: { id: true, publicId: true, type: true, deliveryType: true } },
+    },
+  })
   if (!post) throw new AppError('Post not found', 404)
-  if (post.authorId !== req.user.sub && !['STAFF', 'ADMIN'].includes(req.user.role)) throw new AppError('You cannot delete this post', 403)
-  await prisma.post.delete({ where: { id: post.id } })
+  if (post.authorId !== req.user.sub && req.user.role !== 'ADMIN') throw new AppError('You cannot delete this post', 403)
+
+  await prisma.$transaction(async (tx) => {
+    if (post.media.length > 0) {
+      await tx.media.deleteMany({ where: { postId: post.id } })
+    }
+    await tx.post.delete({ where: { id: post.id } })
+    if (post.linkedEventId) {
+      await tx.event.deleteMany({ where: { id: post.linkedEventId } })
+    }
+    if (post.linkedJobId) {
+      await tx.job.deleteMany({ where: { id: post.linkedJobId } })
+    }
+  })
+
+  await cleanupCloudinaryAssetsSafely(post.media)
   res.status(204).end()
 }
 
@@ -96,7 +356,7 @@ export async function toggleSave(req, res) {
 
 export async function listSavedPosts(req, res) {
   const items = await prisma.savedPost.findMany({ where: { userId: req.user.sub }, include: { post: { include: postInclude } }, orderBy: { createdAt: 'desc' }, take: 50 })
-  res.json({ data: items.map(({ post, ...saved }) => ({ ...saved, post: { ...post, likedByMe: post.likes.some((like) => like.userId === req.user.sub), likes: undefined } })) })
+  res.json({ data: items.map(({ post, ...saved }) => ({ ...saved, post: serializePost({ ...post, savedBy: [{ id: saved.id }] }, req.user.sub) })) })
 }
 
 export async function reportPost(req, res) {
@@ -118,14 +378,8 @@ export async function reviewReport(req, res) {
   res.json({ data: { id: updated.id, status: updated.status } })
 }
 
-export async function createPermissionRequest(req, res) {
-  const existing = await prisma.permissionRequest.findFirst({ where: { studentId: req.user.sub, status: { in: ['PENDING', 'APPROVED'] } } })
-  if (existing?.status === 'PENDING') throw new AppError('You already have a pending request', 409)
-  if (existing?.status === 'APPROVED') throw new AppError('Posting access is already enabled', 409)
-  const request = await prisma.permissionRequest.create({ data: { studentId: req.user.sub, reason: req.validated.body.reason } })
-  const staff = await prisma.user.findMany({ where: { role: { in: ['STAFF', 'ADMIN'] } }, select: { id: true } })
-  if (staff.length) await prisma.notification.createMany({ data: staff.map(({ id }) => ({ recipientId: id, actorId: req.user.sub, type: 'PERMISSION_REQUEST', message: 'requested permission to publish' })) })
-  res.status(201).json({ data: request })
+export async function createPermissionRequest(_req, _res) {
+  throw new AppError('Community publishing is reserved for active alumni and staff accounts.', 403)
 }
 
 export async function reviewPermissionRequest(req, res) {
