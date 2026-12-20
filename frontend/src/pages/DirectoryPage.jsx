@@ -1,3 +1,4 @@
+import { brandName } from '../brand.js'
 import { ArrowUpRight, BriefcaseBusiness, CalendarDays, GraduationCap, MapPin, Search } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
@@ -17,7 +18,7 @@ const config = {
 }
 
 function AlumniItem({ item }) {
-  return <Card className="directory-person"><Avatar name={item.name} src={item.profileImageUrl} size="large" /><div className="directory-person__content"><div className="directory-person__title"><h2>{item.name}</h2><Badge tone="blue">Verified alumni</Badge></div><p>{item.headline || [item.jobTitle, item.company].filter(Boolean).join(' at ') || 'Northstar Alumni member'}</p><small>{[item.department, item.graduationYear && `Class of ${item.graduationYear}`, item.location].filter(Boolean).join(' · ') || 'College alumni'}</small><Link className="text-link" to={`/profile/${item.id}`}>View profile <ArrowUpRight size={14} /></Link></div></Card>
+  return <Card className="directory-person"><Avatar name={item.name} src={item.profileImageUrl} size="large" /><div className="directory-person__content"><div className="directory-person__title"><h2>{item.name}</h2><Badge tone="blue">Verified alumni</Badge></div><p>{item.headline || [item.jobTitle, item.company].filter(Boolean).join(' at ') || `${brandName} member`}</p><small>{[item.department, item.graduationYear && `Class of ${item.graduationYear}`, item.location].filter(Boolean).join(' · ') || 'College alumni'}</small><Link className="text-link" to={`/profile/${item.id}`}>View profile <ArrowUpRight size={14} /></Link></div></Card>
 }
 
 function EventItem({ item }) {

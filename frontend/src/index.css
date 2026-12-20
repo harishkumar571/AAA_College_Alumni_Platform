@@ -1,33 +1,67 @@
 @import "tailwindcss";
 
+
+@font-face {
+  font-family: Inter;
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('/fonts/inter-latin-400.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: Inter;
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url('/fonts/inter-latin-600.woff2') format('woff2');
+}
+
 :root {
   font-family: Inter, "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
-  color: #17243a;
-  background: #f5f7fb;
+  color: #1f2937;
+  background: #fafafa;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 
-  --ink: #17243a;
-  --ink-soft: #526176;
-  --ink-muted: #748197;
-  --navy: #102b50;
-  --navy-deep: #0a1d36;
-  --blue: #245cc7;
-  --blue-hover: #194daF;
-  --blue-soft: #eaf1fc;
-  --line: #e2e7ef;
+  --brand-surface: #172554;
+  --gold: #c6a04f;
+  --on-blue: #fff;
+  --info: var(--blue);
+  --paper: #fff;
+  --on-brand: #fff;
+  --display-font: Georgia, Cambria, serif;
+  --space-2: .5rem;
+  --space-4: 1rem;
+  --type-meta: .75rem;
+  --type-body: .9375rem;
+  --type-card: 1.0625rem;
+  --type-section: clamp(1.25rem, 2vw, 1.5rem);
+  --type-page: clamp(1.5rem, 3vw, 2rem);
+  --type-hero: clamp(2.5rem, 5vw, 3.5rem);
+  --ink: #1f2937;
+  --ink-soft: #475569;
+  --ink-muted: #59697e;
+  --navy: #172554;
+  --navy-deep: #172554;
+  --action: #b91c24;
+  --blue: var(--action);
+  --blue-hover: #98151d;
+  --blue-soft: #f9eded;
+  --line: #e2e8f0;
+  --control-border: #8490a0;
   --surface: #ffffff;
-  --surface-soft: #f5f7fb;
-  --surface-blue: #eef4fc;
+  --surface-soft: #fafafa;
+  --surface-blue: #f4f3f0;
   --success: #16794a;
   --danger: #b42318;
-  --warning: #946200;
+  --warning: #805400;
   --shadow-card: 0 2px 10px rgb(22 42 72 / 5%);
   --shadow-menu: 0 14px 36px rgb(22 42 72 / 14%);
-  --radius-sm: 8px;
-  --radius-md: 12px;
+  --radius-sm: 5px;
+  --radius-md: 8px;
   --radius-lg: 18px;
   --motion-fast: 140ms;
   --motion-normal: 220ms;
@@ -35,18 +69,21 @@
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --ink: #e8edf6;
-  --ink-soft: #bdc7d6;
-  --ink-muted: #91a0b5;
+  --on-blue: #101827;
+  --ink: #f1f5f9;
+  --ink-soft: #cbd5e1;
+  --ink-muted: #b6c2d2;
   --navy: #dbe8ff;
-  --navy-deep: #081323;
-  --blue: #81a9ff;
-  --blue-hover: #a4c0ff;
-  --blue-soft: #1b2b46;
-  --line: #2b3a50;
-  --surface: #111d2e;
-  --surface-soft: #0c1726;
-  --surface-blue: #13233b;
+  --navy-deep: #f1f5f9;
+  --action: #f87171;
+  --gold: #e4c477;
+  --blue-hover: #ff9797;
+  --blue-soft: #38252e;
+  --line: #334155;
+  --control-border: #728199;
+  --surface: #1e293b;
+  --surface-soft: #101827;
+  --surface-blue: #182235;
   --success: #5ed39c;
   --danger: #ff8b83;
   --warning: #f4cb69;
@@ -63,6 +100,9 @@ html {
 
 body {
   min-width: 320px;
+  overflow-wrap: anywhere;
+  font-size: var(--type-body);
+  line-height: 1.5;
   min-height: 100vh;
   margin: 0;
   color: var(--ink);
@@ -78,19 +118,19 @@ img { display: block; max-width: 100%; }
 svg { flex-shrink: 0; }
 
 :focus-visible {
-  outline: 3px solid color-mix(in srgb, var(--blue) 78%, white);
+  outline: 3px solid var(--action);
   outline-offset: 3px;
 }
 
-::selection { color: #fff; background: #245cc7; }
+::selection { color: #fff; background: #b91c24; }
 
 .app-shell { min-height: 100vh; }
-.container { width: min(1160px, calc(100% - 48px)); margin-inline: auto; }
+.container { width: min(1240px, calc(100% - 48px)); margin-inline: auto; }
 .section { padding-block: 88px; }
 .section--soft { background: var(--surface-blue); }
 .section-heading { max-width: 660px; margin: 0 auto 42px; text-align: center; }
 .section-heading__eyebrow { margin: 0 0 12px; color: var(--blue); font-size: 12px; font-weight: 750; letter-spacing: .12em; text-transform: uppercase; }
-.section-heading h2 { margin: 0; color: var(--navy-deep); font-size: clamp(27px, 3vw, 38px); letter-spacing: -.035em; line-height: 1.16; }
+.section-heading h2 { margin: 0; color: var(--navy-deep); font-size: var(--type-section); letter-spacing: -.035em; line-height: 1.16; }
 :root[data-theme="dark"] .section-heading h2 { color: var(--ink); }
 .section-heading p { margin: 15px 0 0; color: var(--ink-soft); font-size: 16px; line-height: 1.7; }
 .surface-card { border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); box-shadow: var(--shadow-card); }

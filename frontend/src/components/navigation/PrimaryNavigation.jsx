@@ -1,5 +1,6 @@
-import { ArrowUpRight, Bell, GraduationCap, LogOut, Menu, Moon, Sun, UserRound, X } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import CollegeBrand from './CollegeBrand.jsx'
+import { ArrowUpRight, Bell, LogOut, Menu, Moon, Sun, UserRound, X } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, NavLink, useLocation } from 'react-router-dom'
 import { useTheme } from '../../hooks/useTheme.js'
 import { useAuth } from '../../hooks/useAuth.js'
@@ -12,6 +13,7 @@ const publicLinks = [
 
 function PrimaryNavigation() {
   const [isOpen, setIsOpen] = useState(false)
+  const menuButton = useRef(null)
   const location = useLocation()
   const { theme, toggleTheme } = useTheme()
   const { user, logout } = useAuth()
@@ -33,13 +35,17 @@ function PrimaryNavigation() {
   }
 
   return (
-    <header className="site-header">
+    <header className="site-header" onBlur={(event) => {
+      if (!event.currentTarget.contains(event.relatedTarget)) closeMenu()
+    }} onKeyDown={(event) => {
+      if (isOpen && event.key === 'Escape') {
+        closeMenu()
+        menuButton.current?.focus()
+      }
+    }}>
       <div className="site-header__inner container">
-        <Link className="brand" to="/" onClick={closeMenu} aria-label="Northstar Alumni home">
-          <span className="brand__mark"><GraduationCap size={21} strokeWidth={2.1} /></span>
-          <span className="brand__name">Northstar <span>Alumni</span></span>
-        </Link>
-        <button className="icon-button nav-toggle" aria-controls="primary-navigation" aria-expanded={isOpen} aria-label={isOpen ? 'Close menu' : 'Open menu'} onClick={() => setIsOpen((open) => !open)} type="button">
+        <CollegeBrand onClick={closeMenu} />
+        <button ref={menuButton} className="icon-button nav-toggle" aria-controls="primary-navigation" aria-expanded={isOpen} aria-label={isOpen ? 'Close menu' : 'Open menu'} onClick={() => setIsOpen((open) => !open)} type="button">
           {isOpen ? <X size={20} /> : <Menu size={20} />}
         </button>
         <nav className={`site-nav${isOpen ? ' site-nav--open' : ''}`} id="primary-navigation" aria-label="Primary navigation" key={location.pathname}>
@@ -50,7 +56,7 @@ function PrimaryNavigation() {
             <button className="icon-button theme-toggle" type="button" onClick={toggleTheme} aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`} title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}>
               {theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
             </button>
-            {user ? <><Link className="nav-login" to="/dashboard" onClick={closeMenu}>My community</Link><Link className="nav-notifications" to="/notifications" aria-label={`Notifications${unread ? `, ${unread} unread` : ''}`} onClick={closeMenu}><Bell size={18} />{unread > 0 && <span>{unread > 9 ? '9+' : unread}</span>}</Link><Link className="nav-user" to={`/profile/${user.id}`} onClick={closeMenu}><UserRound size={15} /><span>My profile</span></Link><button className="nav-logout" type="button" onClick={handleLogout}><LogOut size={15} /> Log out</button></> : <><Link className="nav-login" to="/login" onClick={closeMenu}>Log in</Link><Link className="button button--primary button--small nav-join" to="/join" onClick={closeMenu}>Join the network <ArrowUpRight size={15} /></Link></>}
+            {user ? <><Link className="nav-login" to="/dashboard" onClick={closeMenu}>My community</Link><Link className="nav-notifications" to="/notifications" aria-label={`Notifications${unread ? `, ${unread} unread` : ''}`} onClick={closeMenu}><Bell size={18} />{unread > 0 && <span>{unread > 9 ? '9+' : unread}</span>}</Link><Link className="nav-user" to={`/profile/${user.id}`} onClick={closeMenu}><UserRound size={15} /><span>My profile</span></Link><button className="nav-logout" type="button" onClick={handleLogout}><LogOut size={15} /> Log out</button></> : <><Link className="nav-login" to="/login" onClick={closeMenu}>Sign In</Link><Link className="button button--primary button--small nav-join" to="/join" onClick={closeMenu}>Join Network <ArrowUpRight size={15} /></Link></>}
           </div>
         </nav>
       </div>

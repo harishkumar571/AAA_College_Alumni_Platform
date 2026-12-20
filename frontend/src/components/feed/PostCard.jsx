@@ -1,3 +1,4 @@
+import { brandName } from '../../brand.js'
 import { Bookmark, Flag, MessageCircle, MoreHorizontal, Share2, ThumbsUp, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import toast from 'react-hot-toast'
@@ -53,7 +54,7 @@ function PostCard({ post, currentUser, onChange }) {
   async function sharePost() {
     const url = `${window.location.origin}/dashboard#post-${post.id}`
     try {
-      if (navigator.share) await navigator.share({ title: post.title || 'A post from Northstar Alumni', text: post.body.slice(0, 160), url })
+      if (navigator.share) await navigator.share({ title: post.title || `A post from ${brandName}`, text: post.body.slice(0, 160), url })
       else { await navigator.clipboard.writeText(url); toast.success('Link copied.') }
     } catch (error) { if (error.name !== 'AbortError') toast.error('Could not share this post.') }
   }

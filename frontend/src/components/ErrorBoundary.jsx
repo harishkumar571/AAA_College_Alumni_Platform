@@ -1,3 +1,4 @@
+import { brandName } from '../brand.js'
 import { Component } from 'react'
 
 class ErrorBoundary extends Component {
@@ -16,7 +17,7 @@ class ErrorBoundary extends Component {
       return (
         <main className="error-screen" role="alert">
           <span className="error-screen__mark">N</span>
-          <p className="section-heading__eyebrow">Northstar Alumni</p>
+          <p className="section-heading__eyebrow">{brandName}</p>
           <h1>We hit an unexpected problem.</h1>
           <p>Your account and community data are safe. Reload the page to try again.</p>
           {import.meta.env.DEV && <pre className="error-screen__detail">{this.state.errorStack}</pre>}

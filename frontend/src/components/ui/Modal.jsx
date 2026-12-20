@@ -1,7 +1,9 @@
 import { X } from 'lucide-react'
-import { useEffect, useRef } from 'react'
+import { useEffect, useId, useRef } from 'react'
 
-function Modal({ open, onClose, title, children, labelledBy = 'dialog-title' }) {
+function Modal({ open, onClose, title, children, labelledBy }) {
+  const generatedId = useId()
+  const titleId = labelledBy || generatedId
   const dialogRef = useRef(null)
 
   useEffect(() => {
@@ -19,10 +21,10 @@ function Modal({ open, onClose, title, children, labelledBy = 'dialog-title' }) 
   if (!open) return null
 
   return (
-    <dialog className="modal" ref={dialogRef} aria-labelledby={labelledBy} onCancel={(event) => { event.preventDefault(); onClose() }} onClick={(event) => { if (event.target === dialogRef.current) onClose() }}>
+    <dialog className="modal" ref={dialogRef} aria-labelledby={titleId} onCancel={(event) => { event.preventDefault(); onClose() }} onClick={(event) => { if (event.target === dialogRef.current) onClose() }}>
       <div className="modal__panel">
         <div className="modal__header">
-          <h2 id={labelledBy}>{title}</h2>
+          <h2 id={titleId}>{title}</h2>
           <button className="icon-button" type="button" aria-label="Close dialog" onClick={onClose}><X size={19} /></button>
         </div>
         <div className="modal__body">{children}</div>

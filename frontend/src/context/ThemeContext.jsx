@@ -10,7 +10,7 @@ function getInitialTheme() {
   } catch {
     // Storage can be unavailable in restricted browser contexts.
   }
-  return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+  return 'light'
 }
 
 export function ThemeProvider({ children }) {

@@ -3,7 +3,7 @@ import { useId } from 'react'
 function Input({ label, error, hint, className = '', id, ...props }) {
   const generatedId = useId()
   const inputId = id || generatedId
-  const describedBy = [hint && `${inputId}-hint`, error && `${inputId}-error`].filter(Boolean).join(' ') || undefined
+  const describedBy = [hint && !error && `${inputId}-hint`, error && `${inputId}-error`].filter(Boolean).join(' ') || undefined
 
   return (
     <div className={`field ${className}`.trim()}>
