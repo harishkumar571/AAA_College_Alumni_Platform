@@ -1,10 +1,11 @@
-import { PostCategory } from '@prisma/client'
+import { PostCategory, ReactionType } from '@prisma/client'
 import { prisma } from '../config/database.js'
 import { mediaLimits } from '../config/mediaLimits.js'
 import { cleanupCloudinaryAssetsSafely, serializePostMedia } from '../services/media.service.js'
 import { AppError } from '../utils/AppError.js'
 
 const validPostCategories = new Set(Object.values(PostCategory))
+const REACTION_ORDER = Object.values(ReactionType)
 
 const postInclude = {
   author: { select: { id: true, name: true, role: true, headline: true, department: true, graduationYear: true, profileImageUrl: true, alumniVerified: true } },
@@ -49,14 +50,42 @@ const postInclude = {
     },
   },
   _count: { select: { likes: true, comments: true } },
-  likes: { select: { userId: true } },
+  likes: { select: { userId: true, type: true } },
+}
+
+function buildReactionStats(likes = [], viewerId) {
+  const counts = Object.fromEntries(REACTION_ORDER.map((type) => [type, 0]))
+  let myReaction = null
+  for (const item of likes) {
+    const type = item.type || 'LIKE'
+    if (Object.hasOwn(counts, type)) {
+      counts[type] += 1
+    }
+    if (item.userId === viewerId) {
+      myReaction = type
+    }
+  }
+  const topReactions = REACTION_ORDER
+    .filter((type) => counts[type] > 0)
+    .sort((a, b) => counts[b] - counts[a] || REACTION_ORDER.indexOf(a) - REACTION_ORDER.indexOf(b))
+    .slice(0, 3)
+    .map((type) => ({ type, count: counts[type] }))
+
+  return {
+    myReaction,
+    likedByMe: Boolean(myReaction),
+    totalReactions: likes.length,
+    reactionSummary: counts,
+    topReactions,
+  }
 }
 
 function serializePost(post, viewerId) {
+  const reactionStats = buildReactionStats(post.likes, viewerId)
   return {
     ...post,
     media: (post.media || []).map(serializePostMedia),
-    likedByMe: Array.isArray(post.likes) ? post.likes.some((like) => like.userId === viewerId) : false,
+    ...reactionStats,
     savedByMe: Array.isArray(post.savedBy) ? post.savedBy.length > 0 : false,
     likes: undefined,
     savedBy: undefined,
@@ -322,23 +351,64 @@ export async function deletePost(req, res) {
 export async function toggleLike(req, res) {
   const post = await prisma.post.findUnique({ where: { id: req.params.postId }, select: { id: true, authorId: true, isModerated: true } })
   if (!post || post.isModerated) throw new AppError('Post not found', 404)
+  const requestedType = req.validated?.body?.type
   const where = { postId_userId: { postId: post.id, userId: req.user.sub } }
-  const existing = await prisma.like.findUnique({ where })
+  const existing = await prisma.like.findUnique({ where, select: { id: true, type: true } })
+
+  const nextType = requestedType || ReactionType.LIKE
+  let hasReaction = false
+
   if (existing) {
-    await prisma.like.deleteMany({ where: { postId: post.id, userId: req.user.sub } })
-    return res.json({ data: { liked: false } })
-  }
-  try {
-    await prisma.$transaction(async (tx) => {
-      await tx.like.create({ data: { postId: post.id, userId: req.user.sub } })
-      if (post.authorId !== req.user.sub) {
-        await tx.notification.create({ data: { recipientId: post.authorId, actorId: req.user.sub, type: 'POST_INTERACTION', message: 'liked your post' } })
+    if (!requestedType || existing.type === requestedType) {
+      await prisma.like.deleteMany({ where: { postId: post.id, userId: req.user.sub } })
+      hasReaction = false
+    } else {
+      await prisma.like.update({ where: { id: existing.id }, data: { type: requestedType } })
+      hasReaction = true
+    }
+  } else {
+    hasReaction = true
+    try {
+      await prisma.$transaction(async (tx) => {
+        await tx.like.create({
+          data: requestedType
+            ? { postId: post.id, userId: req.user.sub, type: nextType }
+            : { postId: post.id, userId: req.user.sub },
+        })
+        if (post.authorId !== req.user.sub) {
+          const message =
+            nextType === ReactionType.LIKE
+              ? 'liked your post'
+              : `reacted (${nextType.toLowerCase()}) to your post`
+          await tx.notification.create({ data: { recipientId: post.authorId, actorId: req.user.sub, type: 'POST_INTERACTION', message } })
+        }
+      })
+    } catch (error) {
+      if (error.code !== 'P2002') throw error
+      if (requestedType) {
+        await prisma.like.updateMany({ where: { postId: post.id, userId: req.user.sub }, data: { type: requestedType } })
       }
-    })
-  } catch (error) {
-    if (error.code !== 'P2002') throw error
+    }
   }
-  res.json({ data: { liked: true } })
+
+  if (typeof prisma.like.findMany !== 'function') {
+    return res.json({ data: { liked: hasReaction } })
+  }
+
+  const updatedLikes = await prisma.like.findMany({
+    where: { postId: post.id },
+    select: { userId: true, type: true },
+  })
+  const stats = buildReactionStats(updatedLikes, req.user.sub)
+  res.json({
+    data: {
+      liked: stats.likedByMe,
+      reaction: stats.myReaction,
+      reactionSummary: stats.reactionSummary,
+      topReactions: stats.topReactions,
+      totalReactions: stats.totalReactions,
+    },
+  })
 }
 
 export async function toggleSave(req, res) {

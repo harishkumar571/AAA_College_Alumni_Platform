@@ -86,6 +86,15 @@ enum AccountStatus {
   DELETED
 }
 
+enum ReactionType {
+  LIKE
+  CELEBRATE
+  SUPPORT
+  LOVE
+  INSIGHTFUL
+  FUNNY
+}
+
 model User {
   id                         String              @id @default(uuid()) @db.Uuid
   email                      String              @unique
@@ -196,14 +205,16 @@ model Comment {
 }
 
 model Like {
-  id        String   @id @default(uuid()) @db.Uuid
-  postId    String   @db.Uuid
-  userId    String   @db.Uuid
-  createdAt DateTime @default(now())
-  post      Post     @relation(fields: [postId], references: [id], onDelete: Cascade)
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id        String       @id @default(uuid()) @db.Uuid
+  postId    String       @db.Uuid
+  userId    String       @db.Uuid
+  type      ReactionType @default(LIKE)
+  createdAt DateTime     @default(now())
+  post      Post         @relation(fields: [postId], references: [id], onDelete: Cascade)
+  user      User         @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([postId, userId])
+  @@index([postId, type])
 }
 
 model SavedPost {

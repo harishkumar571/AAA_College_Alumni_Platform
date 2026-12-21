@@ -7,7 +7,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Flag,
-  Heart,
   MapPin,
   MessageCircle,
   MoreHorizontal,
@@ -23,6 +22,9 @@ import Avatar from '../ui/Avatar.jsx'
 import Badge from '../ui/Badge.jsx'
 import Button from '../ui/Button.jsx'
 import RoleBadge from '../ui/RoleBadge.jsx'
+import MobileCommentsSheet from './MobileCommentsSheet.jsx'
+import { PostReactionControl, ReactionBadgeStack } from './PostReactions.jsx'
+import { REACTIONS } from './reactionsConfig.js'
 import api from '../../services/api.js'
 
 const URL_PATTERN = /(https?:\/\/[^\s<>"']+)/g
@@ -59,16 +61,47 @@ function formatAuthorRole(role) {
   return role?.toLowerCase() || ''
 }
 
+function computeOptimisticReactionUpdate(summary, prevType, chosenType) {
+  const nextSummary = { ...(summary || {}) }
+  let nextMyReaction = chosenType
+
+  if (prevType && nextSummary[prevType]) {
+    nextSummary[prevType] = Math.max(0, nextSummary[prevType] - 1)
+  }
+  if (prevType === chosenType) {
+    nextMyReaction = null
+  } else {
+    nextSummary[chosenType] = (nextSummary[chosenType] || 0) + 1
+  }
+
+  const order = REACTIONS.map((item) => item.type)
+  const topReactions = order
+    .filter((type) => (nextSummary[type] || 0) > 0)
+    .sort((a, b) => (nextSummary[b] || 0) - (nextSummary[a] || 0) || order.indexOf(a) - order.indexOf(b))
+    .slice(0, 3)
+    .map((type) => ({ type, count: nextSummary[type] }))
+
+  const totalReactions = Object.values(nextSummary).reduce((sum, count) => sum + (count || 0), 0)
+  return { nextMyReaction, nextSummary, topReactions, totalReactions }
+}
+
 function PostCard({ post, currentUser, onChange }) {
-  const [liked, setLiked] = useState(Boolean(post.likedByMe))
+  const [myReaction, setMyReaction] = useState(post.myReaction || (post.likedByMe ? 'LIKE' : null))
+  const [reactionSummary, setReactionSummary] = useState(() => post.reactionSummary || {})
+  const [topReactions, setTopReactions] = useState(() => post.topReactions || [])
+  const [totalReactions, setTotalReactions] = useState(post.totalReactions ?? post._count?.likes ?? 0)
   const [saved, setSaved] = useState(Boolean(post.savedByMe))
-  const [likeCount, setLikeCount] = useState(post._count?.likes ?? 0)
   const [liking, setLiking] = useState(false)
   const [savingPost, setSavingPost] = useState(false)
   const [likePop, setLikePop] = useState(false)
   const [savePop, setSavePop] = useState(false)
   const [commentCount, setCommentCount] = useState(post._count?.comments ?? 0)
   const [comments, setComments] = useState(null)
+  const [loadingComments, setLoadingComments] = useState(false)
+  const [mobileCommentsOpen, setMobileCommentsOpen] = useState(false)
+  const [isMobileViewport, setIsMobileViewport] = useState(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(max-width: 768px)').matches : false,
+  )
   const [commentText, setCommentText] = useState('')
   const [sending, setSending] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
@@ -80,6 +113,14 @@ function PostCard({ post, currentUser, onChange }) {
 
   const imageMedia = (post.media || []).filter((item) => item.type === 'IMAGE')
   const videoMedia = (post.media || []).find((item) => item.type === 'VIDEO') || null
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined
+    const mq = window.matchMedia('(max-width: 768px)')
+    const onChange = (event) => setIsMobileViewport(event.matches)
+    mq.addEventListener('change', onChange)
+    return () => mq.removeEventListener('change', onChange)
+  }, [])
 
   useEffect(() => {
     if (lightboxIndex === null) return undefined
@@ -108,27 +149,37 @@ function PostCard({ post, currentUser, onChange }) {
     .join(' · ')
   const categoryInfo = CATEGORY_META[post.category] || { label: post.category, tone: 'neutral' }
 
-  async function toggleLike() {
+  async function handleReaction(chosenType) {
     if (liking) return
-    const prevLiked = liked
-    const prevCount = likeCount
-    const nextLiked = !prevLiked
-    setLiked(nextLiked)
-    setLikeCount(Math.max(0, prevCount + (nextLiked ? 1 : -1)))
+    const prevMyReaction = myReaction
+    const prevSummary = reactionSummary
+    const prevTop = topReactions
+    const prevTotal = totalReactions
+
+    const optimistic = computeOptimisticReactionUpdate(prevSummary, prevMyReaction, chosenType)
+    setMyReaction(optimistic.nextMyReaction)
+    setReactionSummary(optimistic.nextSummary)
+    setTopReactions(optimistic.topReactions)
+    setTotalReactions(optimistic.totalReactions)
     setLikePop(true)
     setTimeout(() => setLikePop(false), 210)
     setLiking(true)
+
     try {
       await api.get('/auth/csrf')
-      const { data } = await api.post(`/posts/${post.id}/likes`)
-      const serverLiked = Boolean(data.data?.liked)
-      if (serverLiked !== nextLiked) {
-        setLiked(serverLiked)
-        setLikeCount(Math.max(0, prevCount + (serverLiked ? 1 : -1)))
+      const { data } = await api.post(`/posts/${post.id}/likes`, { type: chosenType })
+      const result = data.data
+      if (result) {
+        setMyReaction(result.reaction ?? (result.liked ? chosenType : null))
+        if (result.reactionSummary) setReactionSummary(result.reactionSummary)
+        if (result.topReactions) setTopReactions(result.topReactions)
+        if (typeof result.totalReactions === 'number') setTotalReactions(result.totalReactions)
       }
     } catch {
-      setLiked(prevLiked)
-      setLikeCount(prevCount)
+      setMyReaction(prevMyReaction)
+      setReactionSummary(prevSummary)
+      setTopReactions(prevTop)
+      setTotalReactions(prevTotal)
       toast.error('Could not update your reaction.')
     } finally {
       setLiking(false)
@@ -178,18 +229,32 @@ function PostCard({ post, currentUser, onChange }) {
     }
   }
 
-  async function showComments() {
-    if (comments !== null) {
-      setComments(null)
-      return
-    }
+  async function loadCommentsList() {
+    setLoadingComments(true)
     try {
       const { data } = await api.get(`/posts/${post.id}/comments`)
       setComments(data.data)
       setCommentCount(data.data.length)
     } catch {
       toast.error('Comments could not be loaded.')
+    } finally {
+      setLoadingComments(false)
     }
+  }
+
+  async function showComments() {
+    if (isMobileViewport) {
+      setMobileCommentsOpen(true)
+      if (comments === null) {
+        await loadCommentsList()
+      }
+      return
+    }
+    if (comments !== null) {
+      setComments(null)
+      return
+    }
+    await loadCommentsList()
   }
 
   async function submitComment(event) {
@@ -418,26 +483,18 @@ function PostCard({ post, currentUser, onChange }) {
       )}
 
       <div className="post-counts">
-        <span>{likeCount ? `${likeCount} ${likeCount === 1 ? 'reaction' : 'reactions'}` : 'Be the first to react'}</span>
+        <ReactionBadgeStack topReactions={topReactions} totalReactions={totalReactions} />
         <button type="button" onClick={showComments}>
           {commentCount} {commentCount === 1 ? 'comment' : 'comments'}
         </button>
       </div>
       <div className="post-actions">
-        <button
-          className={`post-action${liked ? ' post-action--liked' : ''}${likePop ? ' post-action--pop' : ''}`}
-          type="button"
-          aria-pressed={liked}
+        <PostReactionControl
+          myReaction={myReaction}
           disabled={liking}
-          onClick={toggleLike}
-        >
-          <Heart
-            size={17}
-            className="post-action__icon"
-            fill={liked ? 'currentColor' : 'none'}
-          />{' '}
-          {liked ? 'Liked' : 'Like'}
-        </button>
+          popAnimation={likePop}
+          onSelectReaction={handleReaction}
+        />
         <button className="post-action" type="button" onClick={showComments}>
           <MessageCircle size={17} /> Comment
         </button>
@@ -459,7 +516,7 @@ function PostCard({ post, currentUser, onChange }) {
           {saved ? 'Saved' : 'Save'}
         </button>
       </div>
-      {comments !== null && (
+      {!isMobileViewport && comments !== null && (
         <div className="post-comments">
           <form className="comment-form" onSubmit={submitComment}>
             <Avatar name={currentUser.name} src={currentUser.profileImageUrl} size="small" />
@@ -492,6 +549,21 @@ function PostCard({ post, currentUser, onChange }) {
             ))
           )}
         </div>
+      )}
+
+      {isMobileViewport && mobileCommentsOpen && (
+        <MobileCommentsSheet
+          open={mobileCommentsOpen}
+          onClose={() => setMobileCommentsOpen(false)}
+          comments={comments}
+          loadingComments={loadingComments}
+          commentCount={commentCount}
+          currentUser={currentUser}
+          commentText={commentText}
+          onCommentTextChange={setCommentText}
+          onSubmitComment={submitComment}
+          sending={sending}
+        />
       )}
 
       {activeLightboxMedia && (

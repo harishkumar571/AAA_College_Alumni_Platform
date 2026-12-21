@@ -16,7 +16,7 @@ import {
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import toast from 'react-hot-toast'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import PostCard from '../components/feed/PostCard.jsx'
 import Avatar from '../components/ui/Avatar.jsx'
 import Button from '../components/ui/Button.jsx'
@@ -71,6 +71,7 @@ function readVideoDuration(file) {
 
 function DashboardPage() {
   const { user } = useAuth()
+  const [searchParams, setSearchParams] = useSearchParams()
   const [posts, setPosts] = useState([])
   const [events, setEvents] = useState([])
   const [jobs, setJobs] = useState([])
@@ -185,6 +186,28 @@ function DashboardPage() {
 
   const isEventMode = composerCategory === 'EVENT'
   const isJobMode = composerCategory === 'JOB' || composerCategory === 'INTERNSHIP'
+
+  useEffect(() => {
+    if (!publisher) return undefined
+    function handleOpenComposerEvent() {
+      setMediaError('')
+      setComposerCategory('NORMAL')
+      setMutationId(makeMutationId())
+      setComposerOpen(true)
+    }
+    window.addEventListener('aaa:open-composer', handleOpenComposerEvent)
+    let rafId = null
+    if (searchParams.get('compose') === '1') {
+      rafId = requestAnimationFrame(() => {
+        handleOpenComposerEvent()
+        setSearchParams({}, { replace: true })
+      })
+    }
+    return () => {
+      window.removeEventListener('aaa:open-composer', handleOpenComposerEvent)
+      if (rafId) cancelAnimationFrame(rafId)
+    }
+  }, [publisher, searchParams, setSearchParams])
 
   function openComposer(presetCategory = 'NORMAL', mediaKind = null) {
     setMediaError('')

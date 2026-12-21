@@ -49,7 +49,31 @@ function MessagesPage() {
   const [loading, setLoading] = useState(true)
   const [loadingThread, setLoadingThread] = useState(false)
   const [sending, setSending] = useState(false)
+  const [mobileShellHeight, setMobileShellHeight] = useState(null)
   const bottomRef = useRef(null)
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined
+    const mq = window.matchMedia('(max-width: 768px)')
+    const vv = window.visualViewport
+    function syncHeight() {
+      if (!mq.matches || !selectedId || !vv) {
+        setMobileShellHeight(null)
+        return
+      }
+      // 52px fixed top mobile header + safe area top
+      const topBarOffset = 52
+      setMobileShellHeight(Math.max(260, Math.round(vv.height - topBarOffset)))
+    }
+    const rafId = requestAnimationFrame(syncHeight)
+    mq.addEventListener('change', syncHeight)
+    vv?.addEventListener('resize', syncHeight)
+    return () => {
+      cancelAnimationFrame(rafId)
+      mq.removeEventListener('change', syncHeight)
+      vv?.removeEventListener('resize', syncHeight)
+    }
+  }, [selectedId])
 
   const active = conversations.find((conversation) => conversation.peer.id === selectedId)
   const activePeer = active?.peer ?? (selectedPeer?.id === selectedId ? selectedPeer : null)
@@ -214,14 +238,17 @@ function MessagesPage() {
     selectedPeer?.relationship?.status === 'PENDING' && selectedPeer.relationship.senderId === user.id
 
   return (
-    <main className="messages-page container page-enter">
+    <main className={`messages-page container page-enter${selectedId ? ' messages-page--thread-active' : ''}`}>
       <div className="directory-hero messages-heading">
         <p className="section-heading__eyebrow">Stay in touch</p>
         <h1>Messages</h1>
         <p>Private conversations with accepted student, alumni, and staff connections.</p>
       </div>
 
-      <Card className="messages-shell">
+      <Card
+        className="messages-shell"
+        style={mobileShellHeight ? { height: `${mobileShellHeight}px` } : undefined}
+      >
         <aside className={`conversation-list${selectedId ? ' conversation-list--mobile-hidden' : ''}`}>
           <div className="conversation-list__head">
             <h2>Conversations</h2>

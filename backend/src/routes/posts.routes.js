@@ -1,4 +1,4 @@
-import { PostCategory } from '@prisma/client'
+import { PostCategory, ReactionType } from '@prisma/client'
 import { Router } from 'express'
 import { z } from 'zod'
 import { mediaLimits } from '../config/mediaLimits.js'
@@ -24,7 +24,12 @@ import { httpUrlSchema } from '../utils/validation.js'
 
 const router = Router()
 const postCategories = Object.values(PostCategory)
+const reactionTypes = Object.values(ReactionType)
 const idParams = z.object({ params: z.object({ postId: z.string().uuid() }) })
+const reactionSchema = z.object({
+  params: z.object({ postId: z.string().uuid() }),
+  body: z.object({ type: z.enum(reactionTypes).optional() }).optional().default({}),
+})
 const listPostsSchema = z.object({
   query: z.object({
     category: z.preprocess(
@@ -151,7 +156,7 @@ router.patch('/permissions/:requestId/review', requireCsrf, authorize('STAFF', '
 router.patch('/reports/:reportId/review', requireCsrf, authorize('STAFF', 'ADMIN'), validate(reportReviewSchema), reviewReport)
 router.post('/:postId/comments', requireCsrf, validate(idParams.merge(commentSchema)), addComment)
 router.get('/:postId/comments', validate(idParams), listComments)
-router.post('/:postId/likes', requireCsrf, validate(idParams), toggleLike)
+router.post('/:postId/likes', requireCsrf, validate(reactionSchema), toggleLike)
 router.post('/:postId/save', requireCsrf, validate(idParams), toggleSave)
 router.post('/:postId/reports', requireCsrf, validate(idParams.merge(reportSchema)), reportPost)
 router.delete('/:postId', requireCsrf, validate(idParams), deletePost)

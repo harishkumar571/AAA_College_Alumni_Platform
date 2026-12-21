@@ -1,4 +1,5 @@
 import { prisma } from '../config/database.js'
+import { rankMembersByQuery } from '../utils/fuzzySearch.js'
 
 const pageSchema = (value, fallback) => Math.max(1, Number.parseInt(value, 10) || fallback)
 const takeSchema = (value) => Math.min(30, Math.max(1, Number.parseInt(value, 10) || 12))
@@ -24,33 +25,36 @@ export async function listPublicAlumni(req, res) {
     accountStatus: 'ACTIVE',
     ...(department ? { department: { contains: department, mode: 'insensitive' } } : {}),
     ...(Number.isInteger(year) ? { graduationYear: year } : {}),
-    ...(search
-      ? {
-          OR: [
-            { name: { contains: search, mode: 'insensitive' } },
-            { headline: { contains: search, mode: 'insensitive' } },
-            { company: { contains: search, mode: 'insensitive' } },
-            { location: { contains: search, mode: 'insensitive' } },
-          ],
-        }
-      : {}),
+  }
+  const alumniSelect = {
+    id: true,
+    name: true,
+    role: true,
+    alumniVerified: true,
+    headline: true,
+    department: true,
+    graduationYear: true,
+    location: true,
+    company: true,
+    jobTitle: true,
+    profileImageUrl: true,
+  }
+  if (search) {
+    const candidates = await prisma.user.findMany({
+      where,
+      select: alumniSelect,
+      orderBy: [{ name: 'asc' }, { createdAt: 'desc' }],
+      take: 500,
+    })
+    const ranked = rankMembersByQuery(candidates, search)
+    const total = ranked.length
+    const paged = ranked.slice((page - 1) * limit, page * limit)
+    return res.json({ data: paged, pagination: { page, limit, total, pages: Math.ceil(total / limit) } })
   }
   const [items, total] = await Promise.all([
     prisma.user.findMany({
       where,
-      select: {
-        id: true,
-        name: true,
-        role: true,
-        alumniVerified: true,
-        headline: true,
-        department: true,
-        graduationYear: true,
-        location: true,
-        company: true,
-        jobTitle: true,
-        profileImageUrl: true,
-      },
+      select: alumniSelect,
       orderBy: [{ name: 'asc' }, { createdAt: 'desc' }],
       skip: (page - 1) * limit,
       take: limit,
