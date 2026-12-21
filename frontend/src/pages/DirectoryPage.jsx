@@ -2,7 +2,7 @@ import { brandName } from '../brand.js'
 import { ArrowUpRight, BriefcaseBusiness, CalendarDays, GraduationCap, MapPin, MessageCircle, Search } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import toast from 'react-hot-toast'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import Avatar from '../components/ui/Avatar.jsx'
 import Badge from '../components/ui/Badge.jsx'
 import Button from '../components/ui/Button.jsx'
@@ -159,11 +159,11 @@ function LegacyNoticeItem({ post }) {
   )
 }
 
-function DirectoryPageInner({ kind }) {
+function DirectoryPageInner({ kind, initialSearch }) {
   const { user: currentUser } = useAuth()
   const page = config[kind] ?? config.alumni
   const Icon = page.icon
-  const [search, setSearch] = useState('')
+  const [search, setSearch] = useState(initialSearch)
   const [memberRole, setMemberRole] = useState('ALUMNI')
   const [jobType, setJobType] = useState('all')
   const [items, setItems] = useState([])
@@ -371,7 +371,9 @@ function DirectoryPageInner({ kind }) {
 }
 
 function DirectoryPage({ kind }) {
-  return <DirectoryPageInner key={kind} kind={kind} />
+  const [searchParams] = useSearchParams()
+  const initialSearch = searchParams.get('search') || ''
+  return <DirectoryPageInner key={`${kind}:${initialSearch}`} kind={kind} initialSearch={initialSearch} />
 }
 
 export default DirectoryPage

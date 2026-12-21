@@ -434,7 +434,7 @@ function PostCard({ post, currentUser, onChange }) {
           <Heart
             size={17}
             className="post-action__icon"
-            fill={liked ? '#B91C24' : 'none'}
+            fill={liked ? 'currentColor' : 'none'}
           />{' '}
           {liked ? 'Liked' : 'Like'}
         </button>

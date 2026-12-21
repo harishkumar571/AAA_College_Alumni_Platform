@@ -186,10 +186,16 @@ function DashboardPage() {
   const isEventMode = composerCategory === 'EVENT'
   const isJobMode = composerCategory === 'JOB' || composerCategory === 'INTERNSHIP'
 
-  function openComposer() {
+  function openComposer(presetCategory = 'NORMAL', mediaKind = null) {
     setMediaError('')
+    setComposerCategory(presetCategory)
     setMutationId(makeMutationId())
     setComposerOpen(true)
+    if (mediaKind === 'IMAGE') {
+      setTimeout(() => imageInputRef.current?.click(), 80)
+    } else if (mediaKind === 'VIDEO') {
+      setTimeout(() => videoInputRef.current?.click(), 80)
+    }
   }
 
   function closeComposer() {
@@ -464,7 +470,7 @@ function DashboardPage() {
             <MessageCircle size={15} /> Messages
           </Button>
           {publisher && (
-            <Button size="small" onClick={openComposer}>
+            <Button size="small" onClick={() => openComposer('NORMAL')}>
               <Plus size={15} /> Create Post
             </Button>
           )}
@@ -495,7 +501,7 @@ function DashboardPage() {
             </div>
           </Card>
           <Card className="quick-links">
-            <h3>Quick links</h3>
+            <h3>Shortcuts</h3>
             <Link to="/alumni"><UsersRound size={16} /> Member directory</Link>
             <Link to="/events"><CalendarDays size={16} /> Events</Link>
             <Link to="/jobs"><BriefcaseBusiness size={16} /> Career opportunities</Link>
@@ -506,6 +512,55 @@ function DashboardPage() {
         </aside>
 
         <section className="feed-column" aria-label="Community feed">
+          {publisher && (
+            <Card className="start-post-card">
+              <div className="start-post-card__top">
+                <Avatar name={user.name} src={user.profileImageUrl} size="medium" />
+                <button
+                  type="button"
+                  className="start-post-trigger"
+                  onClick={() => openComposer('NORMAL')}
+                >
+                  Start a post with your college network
+                </button>
+              </div>
+              <div className="start-post-card__actions">
+                <button
+                  type="button"
+                  className="start-post-shortcut"
+                  onClick={() => openComposer('NORMAL', 'IMAGE')}
+                >
+                  <ImagePlus size={18} className="shortcut-icon--photo" />
+                  <span>Photo</span>
+                </button>
+                <button
+                  type="button"
+                  className="start-post-shortcut"
+                  onClick={() => openComposer('NORMAL', 'VIDEO')}
+                >
+                  <Video size={18} className="shortcut-icon--video" />
+                  <span>Video</span>
+                </button>
+                <button
+                  type="button"
+                  className="start-post-shortcut"
+                  onClick={() => openComposer('EVENT')}
+                >
+                  <CalendarDays size={18} className="shortcut-icon--event" />
+                  <span>Event</span>
+                </button>
+                <button
+                  type="button"
+                  className="start-post-shortcut"
+                  onClick={() => openComposer('JOB')}
+                >
+                  <BriefcaseBusiness size={18} className="shortcut-icon--job" />
+                  <span>Job</span>
+                </button>
+              </div>
+            </Card>
+          )}
+
           <div className="feed-filter" aria-label="Filter community posts">
             {categories.map(([value, label]) => (
               <button
