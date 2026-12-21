@@ -4,6 +4,8 @@ import {
   BriefcaseBusiness,
   Camera,
   Check,
+  ChevronDown,
+  Clock,
   GraduationCap,
   HeartHandshake,
   MapPin,
@@ -12,6 +14,7 @@ import {
   ShieldCheck,
   Trash2,
   Upload,
+  UserMinus,
   UserRound,
   UsersRound,
 } from 'lucide-react'
@@ -69,6 +72,21 @@ function ProfilePage() {
   const [editing, setEditing] = useState(false)
   const [saving, setSaving] = useState(false)
   const [connecting, setConnecting] = useState(false)
+  const [connectionMenuOpen, setConnectionMenuOpen] = useState(false)
+  const [removeModalOpen, setRemoveModalOpen] = useState(false)
+  const [removingConnection, setRemovingConnection] = useState(false)
+  const connectionMenuRef = useRef(null)
+
+  useEffect(() => {
+    if (!connectionMenuOpen) return undefined
+    function handleOutside(event) {
+      if (connectionMenuRef.current && !connectionMenuRef.current.contains(event.target)) {
+        setConnectionMenuOpen(false)
+      }
+    }
+    document.addEventListener('pointerdown', handleOutside)
+    return () => document.removeEventListener('pointerdown', handleOutside)
+  }, [connectionMenuOpen])
   const [form, setForm] = useState({})
   const [failedUserId, setFailedUserId] = useState(null)
 
@@ -231,6 +249,7 @@ function ProfilePage() {
   async function connect() {
     setConnecting(true)
     try {
+      await api.get('/auth/csrf')
       const { data } = await api.post(`/network/connections/${profile.id}`, { message: '' })
       setProfile((current) =>
         current
@@ -242,6 +261,49 @@ function ProfilePage() {
       toast.error(requestError.response?.data?.error || 'Connection request could not be sent.')
     } finally {
       setConnecting(false)
+    }
+  }
+
+  async function cancelConnectionRequest() {
+    if (connecting) return
+    setConnecting(true)
+    try {
+      await api.get('/auth/csrf')
+      await api.delete(`/network/connections/${profile.id}/request`)
+      setProfile((current) => (current ? { ...current, relationship: null } : current))
+      toast.success('Connection request withdrawn.')
+    } catch (requestError) {
+      toast.error(requestError.response?.data?.error || 'Could not cancel connection request.')
+    } finally {
+      setConnecting(false)
+    }
+  }
+
+  async function confirmRemoveConnection() {
+    if (removingConnection) return
+    setRemovingConnection(true)
+    try {
+      await api.get('/auth/csrf')
+      await api.delete(`/network/connections/${profile.id}`)
+      setProfile((current) =>
+        current
+          ? {
+              ...current,
+              relationship: null,
+              counts: {
+                ...current.counts,
+                connections: Math.max(0, (current.counts?.connections ?? 1) - 1),
+              },
+            }
+          : current,
+      )
+      setRemoveModalOpen(false)
+      setConnectionMenuOpen(false)
+      toast.success('Connection removed.')
+    } catch (requestError) {
+      toast.error(requestError.response?.data?.error || 'Could not remove connection.')
+    } finally {
+      setRemovingConnection(false)
     }
   }
 
@@ -346,19 +408,43 @@ function ProfilePage() {
                     <Button onClick={() => respondToRequest('ACCEPTED')}><Check size={15} /> Accept request</Button>
                     <Button variant="secondary" onClick={() => respondToRequest('REJECTED')}>Decline</Button>
                   </>
-                ) : (
+                ) : profile.relationship?.status === 'PENDING' && profile.relationship.senderId === currentUser.id ? (
                   <Button
-                    onClick={connect}
-                    disabled={connecting || profile.relationship?.status === 'PENDING' || profile.relationship?.status === 'ACCEPTED'}
+                    variant="secondary"
+                    onClick={cancelConnectionRequest}
+                    disabled={connecting}
+                    title="Click to cancel connection request"
                   >
-                    <UsersRound size={15} />{' '}
-                    {connecting
-                      ? 'Requesting...'
-                      : profile.relationship?.status === 'PENDING'
-                        ? 'Requested'
-                        : profile.relationship?.status === 'ACCEPTED'
-                          ? 'Connected'
-                          : 'Connect'}
+                    <Clock size={15} /> {connecting ? 'Cancelling...' : 'Requested'}
+                  </Button>
+                ) : profile.relationship?.status === 'ACCEPTED' ? (
+                  <div className="profile-connection-menu" ref={connectionMenuRef}>
+                    <Button
+                      variant="secondary"
+                      type="button"
+                      aria-expanded={connectionMenuOpen}
+                      onClick={() => setConnectionMenuOpen((open) => !open)}
+                    >
+                      <Check size={15} /> Connected <ChevronDown size={14} />
+                    </Button>
+                    {connectionMenuOpen && (
+                      <div className="profile-connection-menu__popup" role="menu">
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setConnectionMenuOpen(false)
+                            setRemoveModalOpen(true)
+                          }}
+                        >
+                          <UserMinus size={15} /> Remove connection
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <Button onClick={connect} disabled={connecting}>
+                    <UsersRound size={15} /> {connecting ? 'Requesting...' : 'Connect'}
                   </Button>
                 )}
                 <Button variant="secondary" onClick={() => navigate(`/messages?userId=${profile.id}`)}>
@@ -375,7 +461,13 @@ function ProfilePage() {
         </div>
         <div className="profile-hero__stats">
           <span><strong>{profile.counts.posts}</strong> posts</span>
-          <span><strong>{profile.counts.connections}</strong> connections</span>
+          {isOwn ? (
+            <Link to="/alumni?tab=connections" className="text-link">
+              <strong>{profile.counts.connections}</strong> connections
+            </Link>
+          ) : (
+            <span><strong>{profile.counts.connections}</strong> connections</span>
+          )}
           <span><strong>{profile.role === 'ALUMNI' ? 'Alumni' : profile.role.toLowerCase()}</strong> member</span>
         </div>
       </Card>
@@ -434,6 +526,32 @@ function ProfilePage() {
           </div>
         </Card>
       </div>
+
+      <Modal open={removeModalOpen} onClose={() => !removingConnection && setRemoveModalOpen(false)} title="Remove connection">
+        <div className="confirm-dialog">
+          <p>
+            Remove <strong>{profile.name}</strong> from your connections? Neither member will be able to send new messages unless you connect again. Your existing chat history will be preserved.
+          </p>
+          <div className="confirm-dialog__actions">
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={removingConnection}
+              onClick={() => setRemoveModalOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="danger"
+              disabled={removingConnection}
+              onClick={confirmRemoveConnection}
+            >
+              {removingConnection ? 'Removing…' : 'Remove connection'}
+            </Button>
+          </div>
+        </div>
+      </Modal>
 
       <Modal open={avatarModalOpen} onClose={closeAvatarModal} title="Profile picture">
         <div className="avatar-modal">

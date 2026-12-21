@@ -150,6 +150,36 @@ function DashboardPage() {
     return () => { active = false }
   }, [category, page])
 
+  const focusedPostId = searchParams.get('postId')
+
+  useEffect(() => {
+    if (!focusedPostId || loading) return undefined
+    let active = true
+    const alreadyInFeed = posts.some((item) => item.id === focusedPostId)
+    if (!alreadyInFeed) {
+      api.get(`/posts/${focusedPostId}`)
+        .then(({ data }) => {
+          if (!active || !data?.data) return
+          setPosts((current) => (current.some((item) => item.id === focusedPostId) ? current : [data.data, ...current]))
+        })
+        .catch(() => {
+          if (active) toast.error('The shared post is no longer available.')
+        })
+    }
+    const scrollTimer = setTimeout(() => {
+      const el = document.getElementById(`post-${focusedPostId}`)
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        el.classList.add('post-card--highlighted')
+        setTimeout(() => el.classList.remove('post-card--highlighted'), 2000)
+      }
+    }, 180)
+    return () => {
+      active = false
+      clearTimeout(scrollTimer)
+    }
+  }, [focusedPostId, loading, posts])
+
   function loadSidebarListings() {
     api.get('/public/events', { params: { limit: 3 } }).then(({ data }) => setEvents(data.data ?? [])).catch(() => setEvents([]))
     api.get('/public/jobs', { params: { limit: 3 } }).then(({ data }) => setJobs(data.data ?? [])).catch(() => setJobs([]))
@@ -520,7 +550,15 @@ function DashboardPage() {
             </div>
             <div className="profile-summary__footer">
               <Link to={`/profile/${user.id}`}><UsersRound size={15} /> View profile</Link>
-              {connectionsLoading ? <span>Loading…</span> : connectionsError ? <span>Connections unavailable</span> : <span><strong>{connectionCount}</strong> {connectionCount === 1 ? 'connection' : 'connections'}</span>}
+              {connectionsLoading ? (
+                <span>Loading…</span>
+              ) : connectionsError ? (
+                <span>Connections unavailable</span>
+              ) : (
+                <Link to="/alumni?tab=connections">
+                  <strong>{connectionCount}</strong> {connectionCount === 1 ? 'connection' : 'connections'}
+                </Link>
+              )}
             </div>
           </Card>
           <Card className="quick-links">

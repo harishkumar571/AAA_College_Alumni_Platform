@@ -92,6 +92,28 @@ function serializePost(post, viewerId) {
   }
 }
 
+export async function getPostById(req, res) {
+  const post = await prisma.post.findUnique({
+    where: { id: req.params.postId },
+    include: {
+      ...postInclude,
+      author: {
+        select: {
+          ...postInclude.author.select,
+          accountStatus: true,
+        },
+      },
+      savedBy: { where: { userId: req.user.sub }, select: { id: true } },
+    },
+  })
+  if (!post || post.isModerated || post.author?.accountStatus !== 'ACTIVE') {
+    throw new AppError('Post not found', 404)
+  }
+  const { author, ...rest } = post
+  const { accountStatus: _accountStatus, ...safeAuthor } = author
+  res.json({ data: serializePost({ ...rest, author: safeAuthor }, req.user.sub) })
+}
+
 export async function listPosts(req, res) {
   const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1)
   const limit = Math.min(30, Math.max(1, Number.parseInt(req.query.limit, 10) || 15))

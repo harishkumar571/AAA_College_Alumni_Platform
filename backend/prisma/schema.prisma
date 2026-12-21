@@ -185,6 +185,7 @@ model Post {
   savedBy          SavedPost[]
   media            Media[]
   reports          Report[]
+  sharedInMessages Message[]    @relation("SharedPostMessages")
 
   @@unique([authorId, clientMutationId])
   @@index([authorId, createdAt])
@@ -366,17 +367,21 @@ model MentorshipRequest {
 }
 
 model Message {
-  id          String    @id @default(uuid()) @db.Uuid
-  senderId    String    @db.Uuid
-  recipientId String    @db.Uuid
-  body        String
-  readAt      DateTime?
-  createdAt   DateTime  @default(now())
-  sender      User      @relation("MessageSender", fields: [senderId], references: [id], onDelete: Cascade)
-  recipient   User      @relation("MessageRecipient", fields: [recipientId], references: [id], onDelete: Cascade)
+  id                 String    @id @default(uuid()) @db.Uuid
+  senderId           String    @db.Uuid
+  recipientId        String    @db.Uuid
+  body               String
+  sharedPostId       String?   @db.Uuid
+  sharedPostSnapshot Json?
+  readAt             DateTime?
+  createdAt          DateTime  @default(now())
+  sender             User      @relation("MessageSender", fields: [senderId], references: [id], onDelete: Cascade)
+  recipient          User      @relation("MessageRecipient", fields: [recipientId], references: [id], onDelete: Cascade)
+  sharedPost         Post?     @relation("SharedPostMessages", fields: [sharedPostId], references: [id], onDelete: SetNull)
 
   @@index([senderId, recipientId, createdAt])
   @@index([recipientId, readAt, createdAt])
+  @@index([sharedPostId])
 }
 
 model Report {

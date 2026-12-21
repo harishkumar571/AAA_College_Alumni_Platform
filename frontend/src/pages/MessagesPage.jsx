@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowUpRight, MessageCircle, RefreshCw, Search, Send, UserCheck, UsersRound } from 'lucide-react'
+import { ArrowLeft, ArrowUpRight, FileText, MessageCircle, Play, RefreshCw, Search, Send, UserCheck, UsersRound } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import toast from 'react-hot-toast'
 import { Link, useSearchParams } from 'react-router-dom'
@@ -288,7 +288,11 @@ function MessagesPage() {
                       <span className="conversation-item__time">{formatShortTime(item.lastMessage.createdAt)}</span>
                     )}
                   </div>
-                  <small>{item.lastMessage ? item.lastMessage.body : 'Connected · Start chatting'}</small>
+                  <small>
+                    {item.lastMessage
+                      ? item.lastMessage.body || (item.lastMessage.sharedPost ? 'Shared a post' : '')
+                      : 'Connected · Start chatting'}
+                  </small>
                 </span>
                 {item.unread > 0 && <b aria-label={`${item.unread} unread`}>{item.unread}</b>}
               </button>
@@ -391,7 +395,48 @@ function MessagesPage() {
                             <div
                               className={message.senderId === user.id ? 'message-bubble message-bubble--mine' : 'message-bubble'}
                             >
-                              <p>{message.body}</p>
+                              {message.sharedPost && (
+                                message.sharedPost.available ? (
+                                  <Link
+                                    className="shared-chat-post"
+                                    to={`/dashboard?postId=${message.sharedPost.id}`}
+                                  >
+                                    {message.sharedPost.thumbnailUrl && (
+                                      <div className="shared-chat-post__media">
+                                        <img src={message.sharedPost.thumbnailUrl} alt="" loading="lazy" />
+                                        {message.sharedPost.mediaType === 'VIDEO' && (
+                                          <span className="shared-chat-post__video-badge" aria-hidden="true">
+                                            <Play size={14} fill="currentColor" />
+                                          </span>
+                                        )}
+                                      </div>
+                                    )}
+                                    <div className="shared-chat-post__body">
+                                      <div className="shared-chat-post__author">
+                                        <Avatar
+                                          name={message.sharedPost.author?.name || 'Member'}
+                                          src={message.sharedPost.author?.profileImageUrl}
+                                          size="small"
+                                        />
+                                        <strong>{message.sharedPost.author?.name}</strong>
+                                        <RoleBadge role={message.sharedPost.author?.role} />
+                                      </div>
+                                      {message.sharedPost.title && <h4>{message.sharedPost.title}</h4>}
+                                      {message.sharedPost.bodyPreview && <p>{message.sharedPost.bodyPreview}</p>}
+                                      <span className="shared-chat-post__cta">View post →</span>
+                                    </div>
+                                  </Link>
+                                ) : (
+                                  <div className="shared-chat-post shared-chat-post--unavailable">
+                                    <FileText size={16} aria-hidden="true" />
+                                    <div>
+                                      <strong>Post unavailable</strong>
+                                      <span>{message.sharedPost.reason || 'This post is no longer available.'}</span>
+                                    </div>
+                                  </div>
+                                )
+                              )}
+                              {message.body && <p>{message.body}</p>}
                               <small>
                                 {new Date(message.createdAt).toLocaleTimeString([], {
                                   hour: 'numeric',

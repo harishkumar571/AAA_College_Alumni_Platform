@@ -7,6 +7,7 @@ import {
   createPermissionRequest,
   createPost,
   deletePost,
+  getPostById,
   listComments,
   listPosts,
   listSavedPosts,
@@ -149,6 +150,7 @@ const reportReviewSchema = z.object({
 router.use(authenticate)
 router.get('/saved', listSavedPosts)
 router.get('/', validate(listPostsSchema), listPosts)
+router.get('/:postId', validate(idParams), getPostById)
 router.post('/', requireCsrf, validate(createSchema), createPost)
 router.patch('/:postId', requireCsrf, validate(idParams.merge(updateSchema)), updatePost)
 router.post('/permissions', requireCsrf, validate(requestSchema), createPermissionRequest)

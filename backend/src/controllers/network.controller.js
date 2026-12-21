@@ -1,4 +1,5 @@
 import { prisma } from '../config/database.js'
+import { serializePostMedia } from '../services/media.service.js'
 import { AppError } from '../utils/AppError.js'
 import { rankMembersByQuery } from '../utils/fuzzySearch.js'
 
@@ -96,17 +97,25 @@ export async function listMembers(req, res) {
 
 export async function listConnections(req, res) {
   const status = req.query.status && ['PENDING', 'ACCEPTED', 'REJECTED'].includes(req.query.status) ? req.query.status : 'ACCEPTED'
+  const direction = req.query.direction && ['incoming', 'outgoing', 'all'].includes(req.query.direction) ? req.query.direction : 'all'
+  const directionFilter =
+    direction === 'incoming'
+      ? [{ recipientId: req.user.sub, sender: { accountStatus: 'ACTIVE' } }]
+      : direction === 'outgoing'
+        ? [{ senderId: req.user.sub, recipient: { accountStatus: 'ACTIVE' } }]
+        : [
+            { senderId: req.user.sub, recipient: { accountStatus: 'ACTIVE' } },
+            { recipientId: req.user.sub, sender: { accountStatus: 'ACTIVE' } },
+          ]
+
   const rows = await prisma.connection.findMany({
     where: {
       status,
-      OR: [
-        { senderId: req.user.sub, recipient: { accountStatus: 'ACTIVE' } },
-        { recipientId: req.user.sub, sender: { accountStatus: 'ACTIVE' } },
-      ],
+      OR: directionFilter,
     },
     include: {
-      sender: { select: { id: true, name: true, role: true, headline: true, profileImageUrl: true, alumniVerified: true } },
-      recipient: { select: { id: true, name: true, role: true, headline: true, profileImageUrl: true, alumniVerified: true } },
+      sender: { select: { id: true, name: true, role: true, headline: true, department: true, graduationYear: true, profileImageUrl: true, alumniVerified: true } },
+      recipient: { select: { id: true, name: true, role: true, headline: true, department: true, graduationYear: true, profileImageUrl: true, alumniVerified: true } },
     },
     orderBy: { createdAt: 'desc' },
     take: 100,
@@ -130,11 +139,67 @@ export async function requestConnection(req, res) {
   }
   if (existing?.status === 'ACCEPTED') throw new AppError('You are already connected', 409)
   if (existing?.status === 'PENDING') throw new AppError('A connection request already exists', 409)
-  const connection = existing?.senderId === req.user.sub
-    ? await prisma.connection.update({ where: { id: existing.id }, data: { status: 'PENDING', message: req.validated.body.message || null } })
-    : await prisma.connection.create({ data: { senderId: req.user.sub, recipientId, message: req.validated.body.message || null } })
+
+  let connection
+  if (existing?.senderId === req.user.sub) {
+    connection = await prisma.connection.update({ where: { id: existing.id }, data: { status: 'PENDING', message: req.validated.body.message || null } })
+  } else {
+    connection = await prisma.$transaction(async (tx) => {
+      if (existing) {
+        await tx.connection.delete({ where: { id: existing.id } })
+      }
+      return tx.connection.create({ data: { senderId: req.user.sub, recipientId, message: req.validated.body.message || null } })
+    })
+  }
   await prisma.notification.create({ data: { recipientId, actorId: req.user.sub, type: 'CONNECTION_REQUEST', message: 'sent you a connection request' } })
   res.status(201).json({ data: connection })
+}
+
+export async function cancelConnectionRequest(req, res) {
+  const recipientId = req.params.userId
+  if (recipientId === req.user.sub) throw new AppError('Invalid connection target', 400)
+  const existing = await prisma.connection.findUnique({
+    where: { senderId_recipientId: { senderId: req.user.sub, recipientId } },
+    select: { id: true, status: true, senderId: true },
+  })
+  if (!existing || existing.status !== 'PENDING' || existing.senderId !== req.user.sub) {
+    throw new AppError('Pending connection request not found', 404)
+  }
+
+  await prisma.$transaction(async (tx) => {
+    await tx.connection.delete({ where: { id: existing.id } })
+    await tx.notification.deleteMany({
+      where: {
+        recipientId,
+        actorId: req.user.sub,
+        type: 'CONNECTION_REQUEST',
+        message: 'sent you a connection request',
+      },
+    })
+  })
+
+  res.json({ data: { cancelled: true, peerId: recipientId } })
+}
+
+export async function removeConnection(req, res) {
+  const peerId = req.params.userId
+  if (peerId === req.user.sub) throw new AppError('Invalid connection target', 400)
+  const existing = await prisma.connection.findFirst({
+    where: {
+      status: 'ACCEPTED',
+      OR: [
+        { senderId: req.user.sub, recipientId: peerId },
+        { senderId: peerId, recipientId: req.user.sub },
+      ],
+    },
+    select: { id: true },
+  })
+  if (!existing) {
+    throw new AppError('Active connection not found', 404)
+  }
+
+  await prisma.connection.delete({ where: { id: existing.id } })
+  res.json({ data: { removed: true, peerId } })
 }
 
 export async function respondToConnection(req, res) {
@@ -179,6 +244,78 @@ export async function respondToMentorship(req, res) {
   res.json({ data: updated })
 }
 
+const sharedPostSelect = {
+  id: true,
+  title: true,
+  body: true,
+  category: true,
+  createdAt: true,
+  isModerated: true,
+  author: {
+    select: {
+      id: true,
+      name: true,
+      role: true,
+      headline: true,
+      profileImageUrl: true,
+      accountStatus: true,
+    },
+  },
+  media: {
+    orderBy: { displayOrder: 'asc' },
+    take: 1,
+    select: {
+      id: true,
+      type: true,
+      url: true,
+      publicId: true,
+      deliveryType: true,
+    },
+  },
+}
+
+function serializeSharedPostForMessage(sharedPostId, sharedPost, sharedPostSnapshot) {
+  if (!sharedPostId && !sharedPostSnapshot) return null
+  if (!sharedPost || sharedPost.isModerated || sharedPost.author?.accountStatus !== 'ACTIVE') {
+    return {
+      id: sharedPostSnapshot?.postId || sharedPostId || null,
+      available: false,
+      reason: 'This post is no longer available.',
+    }
+  }
+  const firstMedia = sharedPost.media?.[0] ? serializePostMedia(sharedPost.media[0]) : null
+  const thumbnailUrl = firstMedia
+    ? firstMedia.type === 'VIDEO'
+      ? firstMedia.posterUrl || null
+      : firstMedia.url
+    : null
+  return {
+    id: sharedPost.id,
+    available: true,
+    title: sharedPost.title,
+    bodyPreview: (sharedPost.body || '').slice(0, 180),
+    category: sharedPost.category,
+    createdAt: sharedPost.createdAt,
+    author: {
+      id: sharedPost.author.id,
+      name: sharedPost.author.name,
+      role: sharedPost.author.role,
+      headline: sharedPost.author.headline,
+      profileImageUrl: sharedPost.author.profileImageUrl,
+    },
+    thumbnailUrl,
+    mediaType: firstMedia?.type || null,
+  }
+}
+
+function serializeMessage(message) {
+  const { sharedPost, sharedPostSnapshot, ...rest } = message
+  return {
+    ...rest,
+    sharedPost: serializeSharedPostForMessage(rest.sharedPostId, sharedPost, sharedPostSnapshot),
+  }
+}
+
 export async function listConversations(req, res) {
   const search = typeof req.query.search === 'string' ? req.query.search.trim().toLowerCase() : ''
   const [connections, messages] = await Promise.all([
@@ -207,6 +344,7 @@ export async function listConversations(req, res) {
       include: {
         sender: { select: { id: true, name: true, role: true, headline: true, department: true, profileImageUrl: true } },
         recipient: { select: { id: true, name: true, role: true, headline: true, department: true, profileImageUrl: true } },
+        sharedPost: { select: sharedPostSelect },
       },
       orderBy: { createdAt: 'desc' },
       take: 500,
@@ -225,18 +363,19 @@ export async function listConversations(req, res) {
   }
 
   let unreadTotal = 0
-  for (const message of messages) {
+  for (const rawMessage of messages) {
+    const message = serializeMessage(rawMessage)
     const peer = message.senderId === req.user.sub ? message.recipient : message.sender
     if (!conversations.has(peer.id)) {
       conversations.set(peer.id, {
         peer,
         lastMessage: message,
         unread: 0,
-        sortTime: message.createdAt.getTime(),
+        sortTime: new Date(message.createdAt).getTime(),
       })
     } else if (!conversations.get(peer.id).lastMessage) {
       conversations.get(peer.id).lastMessage = message
-      conversations.get(peer.id).sortTime = message.createdAt.getTime()
+      conversations.get(peer.id).sortTime = new Date(message.createdAt).getTime()
     }
     if (message.recipientId === req.user.sub && !message.readAt) {
       conversations.get(peer.id).unread += 1
@@ -253,7 +392,8 @@ export async function listConversations(req, res) {
       ({ peer, lastMessage }) =>
         peer.name.toLowerCase().includes(search) ||
         (peer.headline && peer.headline.toLowerCase().includes(search)) ||
-        (lastMessage?.body && lastMessage.body.toLowerCase().includes(search)),
+        (lastMessage?.body && lastMessage.body.toLowerCase().includes(search)) ||
+        (lastMessage?.sharedPost?.title && lastMessage.sharedPost.title.toLowerCase().includes(search)),
     )
   }
 
@@ -292,19 +432,85 @@ export async function listMessages(req, res) {
       ],
       ...(before ? { createdAt: { lt: before } } : {}),
     },
+    include: {
+      sharedPost: { select: sharedPostSelect },
+    },
     orderBy: { createdAt: 'desc' },
     take: limit + 1,
   })
 
   const hasMore = rows.length > limit
-  const pageItems = (hasMore ? rows.slice(0, limit) : rows).reverse()
+  const pageItems = (hasMore ? rows.slice(0, limit) : rows).reverse().map(serializeMessage)
   res.json({ data: pageItems, peer, hasMore })
 }
 
 export async function sendMessage(req, res) {
   const recipientId = req.validated.body.recipientId
   await assertAcceptedConnection(req.user.sub, recipientId)
-  const message = await prisma.message.create({ data: { senderId: req.user.sub, recipientId, body: req.validated.body.body } })
+  const message = await prisma.message.create({
+    data: { senderId: req.user.sub, recipientId, body: req.validated.body.body },
+    include: { sharedPost: { select: sharedPostSelect } },
+  })
   await prisma.notification.create({ data: { recipientId, actorId: req.user.sub, type: 'MESSAGE', message: 'sent you a message' } })
-  res.status(201).json({ data: message })
+  res.status(201).json({ data: serializeMessage(message) })
+}
+
+export async function sharePostInMessages(req, res) {
+  const { postId, recipientIds, message = '' } = req.validated.body
+  const uniqueRecipientIds = [...new Set(recipientIds)]
+
+  const post = await prisma.post.findUnique({
+    where: { id: postId },
+    select: {
+      id: true,
+      isModerated: true,
+      author: { select: { id: true, name: true, accountStatus: true } },
+    },
+  })
+
+  if (!post || post.isModerated || post.author?.accountStatus !== 'ACTIVE') {
+    throw new AppError('This post is no longer available to share', 404)
+  }
+
+  for (const recipientId of uniqueRecipientIds) {
+    await assertAcceptedConnection(req.user.sub, recipientId)
+  }
+
+  const trimmedNote = typeof message === 'string' ? message.trim() : ''
+  const snapshot = { postId: post.id, authorName: post.author.name }
+
+  const created = await prisma.$transaction(async (tx) => {
+    const savedMessages = []
+    for (const recipientId of uniqueRecipientIds) {
+      const msg = await tx.message.create({
+        data: {
+          senderId: req.user.sub,
+          recipientId,
+          body: trimmedNote,
+          sharedPostId: post.id,
+          sharedPostSnapshot: snapshot,
+        },
+        include: {
+          sharedPost: { select: sharedPostSelect },
+        },
+      })
+      savedMessages.push(msg)
+      await tx.notification.create({
+        data: {
+          recipientId,
+          actorId: req.user.sub,
+          type: 'MESSAGE',
+          message: 'shared a post with you',
+        },
+      })
+    }
+    return savedMessages
+  })
+
+  res.status(201).json({
+    data: {
+      sentCount: created.length,
+      messages: created.map(serializeMessage),
+    },
+  })
 }

@@ -6,16 +6,18 @@ import {
   CalendarDays,
   ChevronLeft,
   ChevronRight,
+  Copy,
   Flag,
   MapPin,
   MessageCircle,
   MoreHorizontal,
   Pencil,
+  Send,
   Share2,
   Trash2,
   X,
 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import toast from 'react-hot-toast'
 import { Link } from 'react-router-dom'
 import Avatar from '../ui/Avatar.jsx'
@@ -25,6 +27,7 @@ import RoleBadge from '../ui/RoleBadge.jsx'
 import MobileCommentsSheet from './MobileCommentsSheet.jsx'
 import { PostReactionControl, ReactionBadgeStack } from './PostReactions.jsx'
 import { REACTIONS } from './reactionsConfig.js'
+import SharePostModal from './SharePostModal.jsx'
 import api from '../../services/api.js'
 
 const URL_PATTERN = /(https?:\/\/[^\s<>"']+)/g
@@ -105,14 +108,28 @@ function PostCard({ post, currentUser, onChange }) {
   const [commentText, setCommentText] = useState('')
   const [sending, setSending] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
+  const [shareMenuOpen, setShareMenuOpen] = useState(false)
+  const [shareModalOpen, setShareModalOpen] = useState(false)
   const [editing, setEditing] = useState(false)
   const [editTitle, setEditTitle] = useState(post.title || '')
   const [editBody, setEditBody] = useState(post.body || '')
   const [savingEdit, setSavingEdit] = useState(false)
   const [lightboxIndex, setLightboxIndex] = useState(null)
+  const shareMenuRef = useRef(null)
 
   const imageMedia = (post.media || []).filter((item) => item.type === 'IMAGE')
   const videoMedia = (post.media || []).find((item) => item.type === 'VIDEO') || null
+
+  useEffect(() => {
+    if (!shareMenuOpen) return undefined
+    function handleOutside(event) {
+      if (shareMenuRef.current && !shareMenuRef.current.contains(event.target)) {
+        setShareMenuOpen(false)
+      }
+    }
+    document.addEventListener('pointerdown', handleOutside)
+    return () => document.removeEventListener('pointerdown', handleOutside)
+  }, [shareMenuOpen])
 
   useEffect(() => {
     if (typeof window === 'undefined') return undefined
@@ -274,19 +291,27 @@ function PostCard({ post, currentUser, onChange }) {
     }
   }
 
-  async function sharePost() {
-    const url = `${window.location.origin}/dashboard#post-${post.id}`
+  async function copyPostLink() {
+    const url = `${window.location.origin}/dashboard?postId=${post.id}`
     try {
-      if (navigator.share) {
-        await navigator.share({
-          title: post.title || `A post from ${brandName}`,
-          text: (post.body || '').slice(0, 160),
-          url,
-        })
-      } else {
-        await navigator.clipboard.writeText(url)
-        toast.success('Link copied.')
-      }
+      await navigator.clipboard.writeText(url)
+      toast.success('Link copied.')
+    } catch {
+      toast.error('Could not copy post link.')
+    } finally {
+      setShareMenuOpen(false)
+    }
+  }
+
+  async function shareViaSystem() {
+    const url = `${window.location.origin}/dashboard?postId=${post.id}`
+    setShareMenuOpen(false)
+    try {
+      await navigator.share({
+        title: post.title || `A post from ${brandName}`,
+        text: (post.body || '').slice(0, 160),
+        url,
+      })
     } catch (error) {
       if (error.name !== 'AbortError') toast.error('Could not share this post.')
     }
@@ -498,9 +523,38 @@ function PostCard({ post, currentUser, onChange }) {
         <button className="post-action" type="button" onClick={showComments}>
           <MessageCircle size={17} /> Comment
         </button>
-        <button className="post-action" type="button" onClick={sharePost}>
-          <Share2 size={17} /> Share
-        </button>
+        <div className="share-menu-wrap" ref={shareMenuRef}>
+          <button
+            className="post-action"
+            type="button"
+            aria-expanded={shareMenuOpen}
+            onClick={() => setShareMenuOpen((open) => !open)}
+          >
+            <Share2 size={17} /> <span>Share</span>
+          </button>
+          {shareMenuOpen && (
+            <div className="share-menu__popup" role="menu">
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setShareMenuOpen(false)
+                  setShareModalOpen(true)
+                }}
+              >
+                <Send size={15} /> Send in message
+              </button>
+              <button type="button" role="menuitem" onClick={copyPostLink}>
+                <Copy size={15} /> Copy link
+              </button>
+              {typeof navigator !== 'undefined' && typeof navigator.share === 'function' && (
+                <button type="button" role="menuitem" onClick={shareViaSystem}>
+                  <Share2 size={15} /> Share via...
+                </button>
+              )}
+            </div>
+          )}
+        </div>
         <button
           className={`post-action${saved ? ' post-action--saved' : ''}${savePop ? ' post-action--pop' : ''}`}
           type="button"
@@ -549,6 +603,14 @@ function PostCard({ post, currentUser, onChange }) {
             ))
           )}
         </div>
+      )}
+
+      {shareModalOpen && (
+        <SharePostModal
+          open={shareModalOpen}
+          onClose={() => setShareModalOpen(false)}
+          post={post}
+        />
       )}
 
       {isMobileViewport && mobileCommentsOpen && (
