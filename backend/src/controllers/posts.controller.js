@@ -3,6 +3,7 @@ import { prisma } from '../config/database.js'
 import { mediaLimits } from '../config/mediaLimits.js'
 import { cleanupCloudinaryAssetsSafely, serializePostMedia } from '../services/media.service.js'
 import { AppError } from '../utils/AppError.js'
+import { buildPostVisibilityWhere, canUserViewPost, normalizeAudienceRoles } from '../utils/postVisibility.js'
 
 const validPostCategories = new Set(Object.values(PostCategory))
 const REACTION_ORDER = Object.values(ReactionType)
@@ -106,7 +107,7 @@ export async function getPostById(req, res) {
       savedBy: { where: { userId: req.user.sub }, select: { id: true } },
     },
   })
-  if (!post || post.isModerated || post.author?.accountStatus !== 'ACTIVE') {
+  if (!post || post.isModerated || post.author?.accountStatus !== 'ACTIVE' || !canUserViewPost(post, req.user)) {
     throw new AppError('Post not found', 404)
   }
   const { author, ...rest } = post
@@ -122,7 +123,11 @@ export async function listPosts(req, res) {
   if (category !== undefined && !validPostCategories.has(category)) {
     throw new AppError('Invalid post category', 400)
   }
-  const where = { ...(category ? { category } : {}), isModerated: false }
+  const where = {
+    ...(category ? { category } : {}),
+    isModerated: false,
+    ...buildPostVisibilityWhere(req.user),
+  }
   const [items, total] = await Promise.all([
     prisma.post.findMany({ where, include: { ...postInclude, savedBy: { where: { userId: req.user.sub }, select: { id: true } } }, orderBy: { createdAt: 'desc' }, skip: (page - 1) * limit, take: limit }),
     prisma.post.count({ where }),
@@ -138,7 +143,8 @@ export async function createPost(req, res) {
     throw new AppError('Only active alumni and staff accounts can publish community posts', 403)
   }
 
-  const { category, title, body, mediaIds = [], clientMutationId, eventDetails, jobDetails } = req.validated.body
+  const { category, title, body, visibleToRoles, mediaIds = [], clientMutationId, eventDetails, jobDetails } = req.validated.body
+  const audienceRoles = normalizeAudienceRoles(visibleToRoles)
   const uniqueMediaIds = [...new Set(mediaIds)]
   if (uniqueMediaIds.length !== mediaIds.length) {
     throw new AppError('Duplicate media attachments are not allowed', 400)
@@ -234,6 +240,7 @@ export async function createPost(req, res) {
         category,
         title: resolvedTitle,
         body: body || '',
+        visibleToRoles: audienceRoles,
         linkedEventId,
         linkedJobId,
         ...(clientMutationId ? { clientMutationId } : {}),
@@ -260,16 +267,16 @@ export async function createPost(req, res) {
 }
 
 export async function addComment(req, res) {
-  const post = await prisma.post.findUnique({ where: { id: req.params.postId }, select: { id: true, authorId: true, isModerated: true } })
-  if (!post || post.isModerated) throw new AppError('Post not found', 404)
+  const post = await prisma.post.findUnique({ where: { id: req.params.postId }, select: { id: true, authorId: true, isModerated: true, visibleToRoles: true } })
+  if (!canUserViewPost(post, req.user)) throw new AppError('Post not found', 404)
   const comment = await prisma.comment.create({ data: { postId: post.id, authorId: req.user.sub, body: req.validated.body.body }, include: { author: { select: { id: true, name: true, role: true, profileImageUrl: true } } } })
   if (post.authorId !== req.user.sub) await prisma.notification.create({ data: { recipientId: post.authorId, actorId: req.user.sub, type: 'POST_INTERACTION', message: 'commented on your post' } })
   res.status(201).json({ data: comment })
 }
 
 export async function listComments(req, res) {
-  const post = await prisma.post.findUnique({ where: { id: req.params.postId }, select: { id: true, authorId: true, isModerated: true } })
-  if (!post || post.isModerated) throw new AppError('Post not found', 404)
+  const post = await prisma.post.findUnique({ where: { id: req.params.postId }, select: { id: true, authorId: true, isModerated: true, visibleToRoles: true } })
+  if (!canUserViewPost(post, req.user)) throw new AppError('Post not found', 404)
   const comments = await prisma.comment.findMany({ where: { postId: post.id }, include: { author: { select: { id: true, name: true, role: true, profileImageUrl: true } } }, orderBy: { createdAt: 'asc' }, take: 100 })
   res.json({ data: comments })
 }
@@ -290,13 +297,14 @@ export async function updatePost(req, res) {
     throw new AppError('Only active alumni and staff accounts can edit posts', 403)
   }
 
-  const { title, body, eventDetails, jobDetails } = req.validated.body
+  const { title, body, visibleToRoles, eventDetails, jobDetails } = req.validated.body
   const updated = await prisma.$transaction(async (tx) => {
     const nextPost = await tx.post.update({
       where: { id: post.id },
       data: {
         ...(title !== undefined ? { title } : {}),
         ...(body !== undefined ? { body } : {}),
+        ...(visibleToRoles !== undefined ? { visibleToRoles: normalizeAudienceRoles(visibleToRoles) } : {}),
       },
       include: { ...postInclude, savedBy: { where: { userId: req.user.sub }, select: { id: true } } },
     })
@@ -371,8 +379,8 @@ export async function deletePost(req, res) {
 }
 
 export async function toggleLike(req, res) {
-  const post = await prisma.post.findUnique({ where: { id: req.params.postId }, select: { id: true, authorId: true, isModerated: true } })
-  if (!post || post.isModerated) throw new AppError('Post not found', 404)
+  const post = await prisma.post.findUnique({ where: { id: req.params.postId }, select: { id: true, authorId: true, isModerated: true, visibleToRoles: true } })
+  if (!canUserViewPost(post, req.user)) throw new AppError('Post not found', 404)
   const requestedType = req.validated?.body?.type
   const where = { postId_userId: { postId: post.id, userId: req.user.sub } }
   const existing = await prisma.like.findUnique({ where, select: { id: true, type: true } })
@@ -434,8 +442,8 @@ export async function toggleLike(req, res) {
 }
 
 export async function toggleSave(req, res) {
-  const post = await prisma.post.findUnique({ where: { id: req.params.postId }, select: { id: true, isModerated: true } })
-  if (!post || post.isModerated) throw new AppError('Post not found', 404)
+  const post = await prisma.post.findUnique({ where: { id: req.params.postId }, select: { id: true, authorId: true, isModerated: true, visibleToRoles: true } })
+  if (!canUserViewPost(post, req.user)) throw new AppError('Post not found', 404)
   const where = { postId_userId: { postId: post.id, userId: req.user.sub } }
   const existing = await prisma.savedPost.findUnique({ where })
   if (existing) {
@@ -447,13 +455,24 @@ export async function toggleSave(req, res) {
 }
 
 export async function listSavedPosts(req, res) {
-  const items = await prisma.savedPost.findMany({ where: { userId: req.user.sub }, include: { post: { include: postInclude } }, orderBy: { createdAt: 'desc' }, take: 50 })
+  const items = await prisma.savedPost.findMany({
+    where: {
+      userId: req.user.sub,
+      post: {
+        isModerated: false,
+        ...buildPostVisibilityWhere(req.user),
+      },
+    },
+    include: { post: { include: postInclude } },
+    orderBy: { createdAt: 'desc' },
+    take: 50,
+  })
   res.json({ data: items.map(({ post, ...saved }) => ({ ...saved, post: serializePost({ ...post, savedBy: [{ id: saved.id }] }, req.user.sub) })) })
 }
 
 export async function reportPost(req, res) {
-  const post = await prisma.post.findUnique({ where: { id: req.params.postId }, select: { id: true } })
-  if (!post) throw new AppError('Post not found', 404)
+  const post = await prisma.post.findUnique({ where: { id: req.params.postId }, select: { id: true, authorId: true, isModerated: true, visibleToRoles: true } })
+  if (!canUserViewPost(post, req.user)) throw new AppError('Post not found', 404)
   const report = await prisma.report.create({ data: { authorId: req.user.sub, postId: post.id, reason: req.validated.body.reason } })
   res.status(201).json({ data: { id: report.id, status: report.status } })
 }

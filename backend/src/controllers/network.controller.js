@@ -2,6 +2,7 @@ import { prisma } from '../config/database.js'
 import { serializePostMedia } from '../services/media.service.js'
 import { AppError } from '../utils/AppError.js'
 import { rankMembersByQuery } from '../utils/fuzzySearch.js'
+import { canUserViewPost } from '../utils/postVisibility.js'
 
 const MEMBER_ROLES = ['STUDENT', 'ALUMNI', 'STAFF']
 
@@ -246,9 +247,11 @@ export async function respondToMentorship(req, res) {
 
 const sharedPostSelect = {
   id: true,
+  authorId: true,
   title: true,
   body: true,
   category: true,
+  visibleToRoles: true,
   createdAt: true,
   isModerated: true,
   author: {
@@ -274,13 +277,13 @@ const sharedPostSelect = {
   },
 }
 
-function serializeSharedPostForMessage(sharedPostId, sharedPost, sharedPostSnapshot) {
+function serializeSharedPostForMessage(sharedPostId, sharedPost, sharedPostSnapshot, viewer) {
   if (!sharedPostId && !sharedPostSnapshot) return null
-  if (!sharedPost || sharedPost.isModerated || sharedPost.author?.accountStatus !== 'ACTIVE') {
+  if (!canUserViewPost(sharedPost, viewer)) {
     return {
       id: sharedPostSnapshot?.postId || sharedPostId || null,
       available: false,
-      reason: 'This post is no longer available.',
+      reason: 'This post is not visible to you or is no longer available.',
     }
   }
   const firstMedia = sharedPost.media?.[0] ? serializePostMedia(sharedPost.media[0]) : null
@@ -308,11 +311,11 @@ function serializeSharedPostForMessage(sharedPostId, sharedPost, sharedPostSnaps
   }
 }
 
-function serializeMessage(message) {
+function serializeMessage(message, viewer) {
   const { sharedPost, sharedPostSnapshot, ...rest } = message
   return {
     ...rest,
-    sharedPost: serializeSharedPostForMessage(rest.sharedPostId, sharedPost, sharedPostSnapshot),
+    sharedPost: serializeSharedPostForMessage(rest.sharedPostId, sharedPost, sharedPostSnapshot, viewer),
   }
 }
 
@@ -364,7 +367,7 @@ export async function listConversations(req, res) {
 
   let unreadTotal = 0
   for (const rawMessage of messages) {
-    const message = serializeMessage(rawMessage)
+    const message = serializeMessage(rawMessage, req.user)
     const peer = message.senderId === req.user.sub ? message.recipient : message.sender
     if (!conversations.has(peer.id)) {
       conversations.set(peer.id, {
@@ -440,7 +443,7 @@ export async function listMessages(req, res) {
   })
 
   const hasMore = rows.length > limit
-  const pageItems = (hasMore ? rows.slice(0, limit) : rows).reverse().map(serializeMessage)
+  const pageItems = (hasMore ? rows.slice(0, limit) : rows).reverse().map((row) => serializeMessage(row, req.user))
   res.json({ data: pageItems, peer, hasMore })
 }
 
@@ -452,7 +455,7 @@ export async function sendMessage(req, res) {
     include: { sharedPost: { select: sharedPostSelect } },
   })
   await prisma.notification.create({ data: { recipientId, actorId: req.user.sub, type: 'MESSAGE', message: 'sent you a message' } })
-  res.status(201).json({ data: serializeMessage(message) })
+  res.status(201).json({ data: serializeMessage(message, req.user) })
 }
 
 export async function sharePostInMessages(req, res) {
@@ -463,17 +466,22 @@ export async function sharePostInMessages(req, res) {
     where: { id: postId },
     select: {
       id: true,
+      authorId: true,
       isModerated: true,
+      visibleToRoles: true,
       author: { select: { id: true, name: true, accountStatus: true } },
     },
   })
 
-  if (!post || post.isModerated || post.author?.accountStatus !== 'ACTIVE') {
+  if (!canUserViewPost(post, req.user)) {
     throw new AppError('This post is no longer available to share', 404)
   }
 
   for (const recipientId of uniqueRecipientIds) {
-    await assertAcceptedConnection(req.user.sub, recipientId)
+    const recipient = await assertAcceptedConnection(req.user.sub, recipientId)
+    if (!canUserViewPost(post, { sub: recipient.id, role: recipient.role })) {
+      throw new AppError('One or more selected recipients are not in this post’s audience', 403)
+    }
   }
 
   const trimmedNote = typeof message === 'string' ? message.trim() : ''
@@ -510,7 +518,7 @@ export async function sharePostInMessages(req, res) {
   res.status(201).json({
     data: {
       sentCount: created.length,
-      messages: created.map(serializeMessage),
+      messages: created.map((row) => serializeMessage(row, req.user)),
     },
   })
 }

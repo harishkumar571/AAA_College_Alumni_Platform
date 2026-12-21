@@ -6,6 +6,7 @@ import Avatar from '../ui/Avatar.jsx'
 import Button from '../ui/Button.jsx'
 import Modal from '../ui/Modal.jsx'
 import RoleBadge from '../ui/RoleBadge.jsx'
+import { DEFAULT_AUDIENCE_ROLES } from './audienceUtils.js'
 import api from '../../services/api.js'
 
 function SharePostModal({ open, onClose, post }) {
@@ -67,7 +68,13 @@ function SharePostModal({ open, onClose, post }) {
     )
   }, [contacts, search])
 
-  function toggleRecipient(id) {
+  const allowedRoles = useMemo(
+    () => new Set(Array.isArray(post.visibleToRoles) && post.visibleToRoles.length > 0 ? post.visibleToRoles : DEFAULT_AUDIENCE_ROLES),
+    [post.visibleToRoles],
+  )
+
+  function toggleRecipient(id, eligible) {
+    if (!eligible) return
     setSelectedIds((current) =>
       current.includes(id) ? current.filter((item) => item !== id) : [...current, id],
     )
@@ -132,15 +139,17 @@ function SharePostModal({ open, onClose, post }) {
             <p className="share-modal-empty-text">No matching connections found.</p>
           ) : (
             filteredContacts.map((person) => {
-              const checked = selectedIds.includes(person.id)
+              const eligible = allowedRoles.has(person.role) || person.id === post.authorId
+              const checked = eligible && selectedIds.includes(person.id)
               return (
                 <button
                   key={person.id}
                   type="button"
                   role="checkbox"
                   aria-checked={checked}
-                  className={`share-recipient${checked ? ' share-recipient--selected' : ''}`}
-                  onClick={() => toggleRecipient(person.id)}
+                  disabled={!eligible}
+                  className={`share-recipient${checked ? ' share-recipient--selected' : ''}${!eligible ? ' share-recipient--disabled' : ''}`}
+                  onClick={() => toggleRecipient(person.id, eligible)}
                 >
                   <Avatar name={person.name} src={person.profileImageUrl} size="small" />
                   <span className="share-recipient__info">
@@ -148,7 +157,11 @@ function SharePostModal({ open, onClose, post }) {
                       <strong>{person.name}</strong>
                       <RoleBadge role={person.role} />
                     </span>
-                    <small>{person.headline || person.department || 'College community connection'}</small>
+                    <small>
+                      {eligible
+                        ? person.headline || person.department || 'College community connection'
+                        : 'Not in post audience'}
+                    </small>
                   </span>
                   <span className="share-recipient__check" aria-hidden="true">
                     {checked && <Check size={14} />}

@@ -170,6 +170,7 @@ model Post {
   category         PostCategory @default(NORMAL)
   title            String?
   body             String
+  visibleToRoles   UserRole[]   @default([STUDENT, ALUMNI, STAFF])
   linkedEventId    String?      @unique @db.Uuid
   linkedJobId      String?      @unique @db.Uuid
   clientMutationId String?

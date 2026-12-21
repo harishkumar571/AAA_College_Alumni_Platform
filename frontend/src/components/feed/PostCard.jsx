@@ -8,6 +8,8 @@ import {
   ChevronRight,
   Copy,
   Flag,
+  Globe,
+  Lock,
   MapPin,
   MessageCircle,
   MoreHorizontal,
@@ -25,7 +27,9 @@ import Badge from '../ui/Badge.jsx'
 import Button from '../ui/Button.jsx'
 import RoleBadge from '../ui/RoleBadge.jsx'
 import MobileCommentsSheet from './MobileCommentsSheet.jsx'
+import PostAudienceSelector from './PostAudienceSelector.jsx'
 import { PostReactionControl, ReactionBadgeStack } from './PostReactions.jsx'
+import { DEFAULT_AUDIENCE_ROLES, getPostAudienceMeta } from './audienceUtils.js'
 import { REACTIONS } from './reactionsConfig.js'
 import SharePostModal from './SharePostModal.jsx'
 import api from '../../services/api.js'
@@ -113,6 +117,11 @@ function PostCard({ post, currentUser, onChange }) {
   const [editing, setEditing] = useState(false)
   const [editTitle, setEditTitle] = useState(post.title || '')
   const [editBody, setEditBody] = useState(post.body || '')
+  const [editAudience, setEditAudience] = useState(() =>
+    Array.isArray(post.visibleToRoles) && post.visibleToRoles.length > 0
+      ? post.visibleToRoles
+      : [...DEFAULT_AUDIENCE_ROLES],
+  )
   const [savingEdit, setSavingEdit] = useState(false)
   const [lightboxIndex, setLightboxIndex] = useState(null)
   const shareMenuRef = useRef(null)
@@ -165,6 +174,8 @@ function PostCard({ post, currentUser, onChange }) {
     .filter(Boolean)
     .join(' · ')
   const categoryInfo = CATEGORY_META[post.category] || { label: post.category, tone: 'neutral' }
+  const audienceMeta = getPostAudienceMeta(post.visibleToRoles)
+  const AudienceIcon = audienceMeta.isAll ? Globe : Lock
 
   async function handleReaction(chosenType) {
     if (liking) return
@@ -227,13 +238,14 @@ function PostCard({ post, currentUser, onChange }) {
 
   async function savePostEdit(event) {
     event.preventDefault()
-    if (!editBody.trim() || savingEdit) return
+    if (!editBody.trim() || editAudience.length === 0 || savingEdit) return
     setSavingEdit(true)
     try {
       await api.get('/auth/csrf')
       const { data } = await api.patch(`/posts/${post.id}`, {
         title: editTitle.trim() ? editTitle.trim() : null,
         body: editBody.trim(),
+        visibleToRoles: editAudience,
       })
       setEditing(false)
       setMenuOpen(false)
@@ -354,7 +366,13 @@ function PostCard({ post, currentUser, onChange }) {
                 <span className="verified-mark" title="Verified college identity">✓</span>
               )}
             </strong>
-            <small>{profileSub}</small>
+            <small className="post-author__meta">
+              <span>{profileSub}</span>
+              <span className={`post-audience-badge${audienceMeta.isAll ? '' : ' post-audience-badge--restricted'}`} title={audienceMeta.tooltip}>
+                <AudienceIcon size={11} aria-hidden="true" />
+                <span>{audienceMeta.shortLabel}</span>
+              </span>
+            </small>
           </span>
         </Link>
         <div className="post-card__right">
@@ -377,6 +395,11 @@ function PostCard({ post, currentUser, onChange }) {
                     onClick={() => {
                       setEditTitle(post.title || '')
                       setEditBody(post.body || '')
+                      setEditAudience(
+                        Array.isArray(post.visibleToRoles) && post.visibleToRoles.length > 0
+                          ? post.visibleToRoles
+                          : [...DEFAULT_AUDIENCE_ROLES],
+                      )
                       setEditing(true)
                       setMenuOpen(false)
                     }}
@@ -417,9 +440,14 @@ function PostCard({ post, currentUser, onChange }) {
             value={editBody}
             onChange={(event) => setEditBody(event.target.value)}
           />
+          <PostAudienceSelector
+            value={editAudience}
+            onChange={setEditAudience}
+            disabled={savingEdit}
+          />
           <div className="post-edit-form__actions">
             <Button type="button" variant="secondary" size="small" onClick={() => setEditing(false)}>Cancel</Button>
-            <Button type="submit" size="small" disabled={savingEdit || !editBody.trim()}>
+            <Button type="submit" size="small" disabled={savingEdit || !editBody.trim() || editAudience.length === 0}>
               {savingEdit ? 'Saving…' : 'Save changes'}
             </Button>
           </div>

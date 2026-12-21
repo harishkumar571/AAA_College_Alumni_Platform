@@ -21,11 +21,13 @@ import {
 import { authenticate, authorize } from '../middleware/auth.js'
 import { requireCsrf } from '../middleware/csrf.js'
 import { validate } from '../middleware/validate.js'
+import { AUDIENCE_ROLES } from '../utils/postVisibility.js'
 import { httpUrlSchema } from '../utils/validation.js'
 
 const router = Router()
 const postCategories = Object.values(PostCategory)
 const reactionTypes = Object.values(ReactionType)
+const audienceRolesSchema = z.array(z.enum(AUDIENCE_ROLES)).min(1, 'Select at least one audience role')
 const idParams = z.object({ params: z.object({ postId: z.string().uuid() }) })
 const reactionSchema = z.object({
   params: z.object({ postId: z.string().uuid() }),
@@ -81,6 +83,7 @@ const createSchema = z.object({
     category: z.enum(postCategories).default('NORMAL'),
     title: optionalText(180),
     body: z.string().trim().max(5000).optional().default(''),
+    visibleToRoles: audienceRolesSchema.optional().default(AUDIENCE_ROLES),
     mediaIds: z.array(z.string().uuid()).max(mediaLimits.imageMaxCount).optional().default([]),
     clientMutationId: optionalText(128),
     eventDetails: eventDetailsSchema.optional(),
@@ -130,6 +133,7 @@ const updateSchema = z.object({
   body: z.object({
     title: optionalText(180).nullable(),
     body: z.string().trim().min(1, 'Post text cannot be empty').max(5000).optional(),
+    visibleToRoles: audienceRolesSchema.optional(),
     eventDetails: eventDetailsSchema.partial().optional(),
     jobDetails: jobDetailsSchema.partial().optional(),
   }).strict(),

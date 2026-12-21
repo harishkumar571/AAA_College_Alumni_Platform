@@ -1,5 +1,6 @@
 import { prisma } from '../config/database.js'
 import { AppError } from '../utils/AppError.js'
+import { canUserViewPost } from '../utils/postVisibility.js'
 
 async function assertPublisher(userId) {
   const user = await prisma.user.findUnique({ where: { id: userId }, select: { role: true, accountStatus: true } })
@@ -17,8 +18,19 @@ export async function createEvent(req, res) {
 }
 
 export async function registerForEvent(req, res) {
-  const event = await prisma.event.findUnique({ where: { id: req.params.eventId }, select: { id: true, status: true, startsAt: true } })
+  const event = await prisma.event.findUnique({
+    where: { id: req.params.eventId },
+    select: {
+      id: true,
+      status: true,
+      startsAt: true,
+      sourcePost: { select: { id: true, authorId: true, isModerated: true, visibleToRoles: true } },
+    },
+  })
   if (!event || event.status !== 'PUBLISHED' || event.startsAt < new Date()) throw new AppError('Event registration is closed', 404)
+  if (event.sourcePost && !canUserViewPost(event.sourcePost, req.user)) {
+    throw new AppError('Event not found', 404)
+  }
   const registration = await prisma.eventRegistration.upsert({ where: { eventId_userId: { eventId: event.id, userId: req.user.sub } }, create: { eventId: event.id, userId: req.user.sub }, update: {} })
   res.status(201).json({ data: { id: registration.id, registered: true } })
 }

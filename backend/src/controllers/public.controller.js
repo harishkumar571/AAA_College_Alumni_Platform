@@ -1,15 +1,31 @@
 import { prisma } from '../config/database.js'
 import { rankMembersByQuery } from '../utils/fuzzySearch.js'
+import { buildListingSourcePostWhere, buildPostVisibilityWhere } from '../utils/postVisibility.js'
 
 const pageSchema = (value, fallback) => Math.max(1, Number.parseInt(value, 10) || fallback)
 const takeSchema = (value) => Math.min(30, Math.max(1, Number.parseInt(value, 10) || 12))
 
-export async function getPublicStats(_req, res) {
+export async function getPublicStats(req, res) {
   const now = new Date()
+  const listingFilter = buildListingSourcePostWhere(req.user)
   const [alumni, opportunities, upcomingEvents] = await Promise.all([
     prisma.user.count({ where: { role: 'ALUMNI', accountStatus: 'ACTIVE' } }),
-    prisma.job.count({ where: { status: 'PUBLISHED', OR: [{ closesAt: null }, { closesAt: { gte: now } }] } }),
-    prisma.event.count({ where: { status: 'PUBLISHED', startsAt: { gte: now } } }),
+    prisma.job.count({
+      where: {
+        status: 'PUBLISHED',
+        AND: [
+          { OR: [{ closesAt: null }, { closesAt: { gte: now } }] },
+          listingFilter,
+        ],
+      },
+    }),
+    prisma.event.count({
+      where: {
+        status: 'PUBLISHED',
+        startsAt: { gte: now },
+        ...listingFilter,
+      },
+    }),
   ])
   res.json({ data: { alumni, opportunities, upcomingEvents } })
 }
@@ -68,7 +84,13 @@ export async function listPublicEvents(req, res) {
   const page = pageSchema(req.query.page, 1)
   const limit = takeSchema(req.query.limit)
   const now = new Date()
-  const where = { status: 'PUBLISHED', startsAt: { gte: now }, creator: { accountStatus: 'ACTIVE' } }
+  const visibilityWhere = buildPostVisibilityWhere(req.user)
+  const where = {
+    status: 'PUBLISHED',
+    startsAt: { gte: now },
+    creator: { accountStatus: 'ACTIVE' },
+    ...buildListingSourcePostWhere(req.user),
+  }
   const [items, total, legacyPosts] = await Promise.all([
     prisma.event.findMany({
       where,
@@ -95,6 +117,7 @@ export async function listPublicEvents(req, res) {
             linkedEventId: null,
             isModerated: false,
             author: { accountStatus: 'ACTIVE' },
+            ...visibilityWhere,
           },
           select: {
             id: true,
@@ -122,14 +145,16 @@ export async function listPublicJobs(req, res) {
   const search = typeof req.query.search === 'string' ? req.query.search.trim().slice(0, 80) : ''
   const typeFilter = ['job', 'internship'].includes(req.query.type) ? req.query.type : 'all'
 
+  const visibilityWhere = buildPostVisibilityWhere(req.user)
   const where = {
     status: 'PUBLISHED',
     creator: { accountStatus: 'ACTIVE' },
     ...(typeFilter === 'job' ? { isInternship: false } : typeFilter === 'internship' ? { isInternship: true } : {}),
-    OR: [{ closesAt: null }, { closesAt: { gte: new Date() } }],
-    ...(search
-      ? {
-          AND: [
+    AND: [
+      { OR: [{ closesAt: null }, { closesAt: { gte: new Date() } }] },
+      buildListingSourcePostWhere(req.user),
+      ...(search
+        ? [
             {
               OR: [
                 { title: { contains: search, mode: 'insensitive' } },
@@ -137,9 +162,9 @@ export async function listPublicJobs(req, res) {
                 { location: { contains: search, mode: 'insensitive' } },
               ],
             },
-          ],
-        }
-      : {}),
+          ]
+        : []),
+    ],
   }
 
   const legacyCategories =
@@ -178,6 +203,7 @@ export async function listPublicJobs(req, res) {
             linkedJobId: null,
             isModerated: false,
             author: { accountStatus: 'ACTIVE' },
+            ...visibilityWhere,
             ...(search
               ? {
                   OR: [

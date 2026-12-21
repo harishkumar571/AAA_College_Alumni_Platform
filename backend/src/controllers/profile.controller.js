@@ -2,6 +2,7 @@ import { prisma } from '../config/database.js'
 import { deleteCloudinaryAsset, uploadImageBuffer } from '../services/cloudinary.service.js'
 import { AppError } from '../utils/AppError.js'
 import { detectPostImageBuffer } from '../utils/mediaValidation.js'
+import { buildPostVisibilityWhere } from '../utils/postVisibility.js'
 
 const profileSelect = {
   id: true,
@@ -31,7 +32,13 @@ export async function getProfile(req, res) {
   }
   const self = user.id === req.user.sub
   const [posts, connections, relationship] = await Promise.all([
-    prisma.post.count({ where: { authorId: user.id, isModerated: false } }),
+    prisma.post.count({
+      where: {
+        authorId: user.id,
+        isModerated: false,
+        ...(self ? {} : buildPostVisibilityWhere(req.user)),
+      },
+    }),
     prisma.connection.count({ where: { status: 'ACCEPTED', OR: [{ senderId: user.id }, { recipientId: user.id }] } }),
     self
       ? Promise.resolve(null)

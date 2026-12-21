@@ -41,6 +41,45 @@ export async function authenticate(req, res, next) {
   next()
 }
 
+export async function optionalAuthenticate(req, _res, next) {
+  req.user = null
+  const token = req.cookies?.accessToken ?? req.headers.authorization?.replace(/^Bearer\s+/i, '')
+  if (!token) return next()
+
+  let claims
+  try {
+    claims = jwt.verify(token, env.JWT_SECRET)
+  } catch {
+    return next()
+  }
+
+  if (claims.portal === 'admin' || !claims.sid) return next()
+
+  try {
+    const session = await prisma.authSession.findUnique({
+      where: { id: claims.sid },
+      include: { user: { select: { id: true, role: true, alumniVerified: true, accountStatus: true } } },
+    })
+    if (
+      session &&
+      session.userId === claims.sub &&
+      !session.revokedAt &&
+      session.expiresAt > new Date() &&
+      session.user.accountStatus === 'ACTIVE'
+    ) {
+      req.user = {
+        ...claims,
+        role: session.user.role,
+        alumniVerified: session.user.alumniVerified,
+        accountStatus: session.user.accountStatus,
+      }
+    }
+  } catch {
+    req.user = null
+  }
+  next()
+}
+
 export async function authenticateAdmin(req, res, next) {
   const token = req.cookies?.adminAccessToken ?? req.headers.authorization?.replace(/^Bearer\s+/i, '')
   if (!token) return res.status(401).json({ error: 'Administrator authentication required' })

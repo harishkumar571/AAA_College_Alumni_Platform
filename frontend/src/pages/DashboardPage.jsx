@@ -17,6 +17,8 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react'
 import toast from 'react-hot-toast'
 import { Link, useSearchParams } from 'react-router-dom'
+import PostAudienceSelector from '../components/feed/PostAudienceSelector.jsx'
+import { DEFAULT_AUDIENCE_ROLES } from '../components/feed/audienceUtils.js'
 import PostCard from '../components/feed/PostCard.jsx'
 import Avatar from '../components/ui/Avatar.jsx'
 import Button from '../components/ui/Button.jsx'
@@ -88,6 +90,7 @@ function DashboardPage() {
   const [composerCategory, setComposerCategory] = useState('NORMAL')
   const [postTitle, setPostTitle] = useState('')
   const [body, setBody] = useState('')
+  const [visibleToRoles, setVisibleToRoles] = useState(() => [...DEFAULT_AUDIENCE_ROLES])
   const [attachments, setAttachments] = useState([])
   const [mediaError, setMediaError] = useState('')
 
@@ -265,6 +268,7 @@ function DashboardPage() {
     setComposerCategory('NORMAL')
     setPostTitle('')
     setBody('')
+    setVisibleToRoles([...DEFAULT_AUDIENCE_ROLES])
     setEventTitle('')
     setEventStartsAt('')
     setEventEndsAt('')
@@ -427,12 +431,17 @@ function DashboardPage() {
       return
     }
 
+    if (visibleToRoles.length === 0) {
+      setMediaError('Select at least one audience role before publishing.')
+      return
+    }
     setPosting(true)
     try {
       await api.get('/auth/csrf')
       const payload = {
         category: composerCategory,
         body: body.trim(),
+        visibleToRoles,
         clientMutationId: mutationId,
         ...(postTitle.trim() ? { title: postTitle.trim() } : {}),
         ...(readyMediaIds.length ? { mediaIds: readyMediaIds } : {}),
@@ -502,6 +511,7 @@ function DashboardPage() {
     !posting &&
     !isUploadingMedia &&
     !hasFailedMedia &&
+    visibleToRoles.length > 0 &&
     (isEventMode
       ? eventTitle.trim().length >= 3 && Boolean(eventStartsAt) && body.trim().length >= 10
       : isJobMode
@@ -918,6 +928,12 @@ function DashboardPage() {
           )}
 
           {mediaError && <p className="composer-media-error" role="alert">{mediaError}</p>}
+
+          <PostAudienceSelector
+            value={visibleToRoles}
+            onChange={setVisibleToRoles}
+            disabled={posting}
+          />
 
           <input
             ref={imageInputRef}
