@@ -63,14 +63,14 @@
 @media (max-width: 768px) {
   .dashboard-page { width: 100%; padding-inline: 0; padding-block: 0 18px; }
   .dashboard-heading { display: none; }
-  .dashboard-grid { gap: 8px; }
-  .feed-column { gap: 8px; }
-  .start-post-card { border-radius: 0; border-inline: 0; border-top: 0; box-shadow: none; padding: 10px 14px 6px; }
-  .start-post-trigger { min-height: 40px; font-size: 13.5px; }
-  .start-post-shortcut { min-height: 36px; font-size: 12.5px; }
-  .feed-filter { margin: 0; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--surface); }
+  .dashboard-grid { gap: 0; }
+  .feed-column { gap: 0; }
+  .start-post-card { display: none; }
+  .feed-filter { margin: 0; padding: 7px 12px; border-bottom: 1px solid var(--line); background: var(--surface); scrollbar-width: none; -ms-overflow-style: none; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; }
+  .feed-filter::-webkit-scrollbar { display: none; }
   .feed-filter__button { padding: 6px 12px; font-size: 12.5px; }
   .post-list { gap: 8px; }
+  .post-list > .post-card:first-child { border-top: 0; }
   .post-card { border-radius: 0; border-inline: 0; box-shadow: none; padding: 12px 14px 4px; }
   .post-author .avatar { width: 40px; height: 40px; }
   .post-author strong { font-size: 13.5px; }
