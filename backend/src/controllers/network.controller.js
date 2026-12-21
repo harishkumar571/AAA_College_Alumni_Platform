@@ -1,8 +1,10 @@
 import { prisma } from '../config/database.js'
 import { serializePostMedia } from '../services/media.service.js'
 import { AppError } from '../utils/AppError.js'
-import { rankMembersByQuery } from '../utils/fuzzySearch.js'
-import { canUserViewPost } from '../utils/postVisibility.js'
+import { buildUserFilterWhere, getAvailableFilterOptions, parseListQueryParam } from '../utils/filterHelpers.js'
+import { rankMembersByQuery, rankPostsByQuery } from '../utils/fuzzySearch.js'
+import { buildPostVisibilityWhere, canUserViewPost } from '../utils/postVisibility.js'
+import { postInclude, serializePost } from './posts.controller.js'
 
 const MEMBER_ROLES = ['STUDENT', 'ALUMNI', 'STAFF']
 
@@ -43,36 +45,49 @@ async function assertAcceptedConnection(firstId, secondId) {
   return recipient
 }
 
+const memberListSelect = {
+  id: true,
+  name: true,
+  role: true,
+  alumniVerified: true,
+  headline: true,
+  department: true,
+  workingField: true,
+  skills: true,
+  graduationYear: true,
+  location: true,
+  company: true,
+  jobTitle: true,
+  profileImageUrl: true,
+}
+
+export async function getFilterOptions(req, res) {
+  const requestedRole = typeof req.query.role === 'string' ? req.query.role.toUpperCase() : ''
+  const roleFilter = MEMBER_ROLES.includes(requestedRole) ? requestedRole : undefined
+  const options = await getAvailableFilterOptions({ role: roleFilter })
+  res.json({ data: options })
+}
+
 export async function listMembers(req, res) {
   const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1)
   const limit = Math.min(30, Math.max(1, Number.parseInt(req.query.limit, 10) || 12))
   const search = typeof req.query.search === 'string' ? req.query.search.trim().slice(0, 80) : ''
   const requestedRole = typeof req.query.role === 'string' ? req.query.role.toUpperCase() : ''
   const roleFilter = MEMBER_ROLES.includes(requestedRole) ? requestedRole : { in: MEMBER_ROLES }
+  const departments = parseListQueryParam(req.query.departments)
+  const workingFields = parseListQueryParam(req.query.workingFields)
+  const filterWhere = buildUserFilterWhere(departments, workingFields)
 
   const where = {
     accountStatus: 'ACTIVE',
     role: roleFilter,
-  }
-
-  const memberSelect = {
-    id: true,
-    name: true,
-    role: true,
-    alumniVerified: true,
-    headline: true,
-    department: true,
-    graduationYear: true,
-    location: true,
-    company: true,
-    jobTitle: true,
-    profileImageUrl: true,
+    ...filterWhere,
   }
 
   if (search) {
     const candidates = await prisma.user.findMany({
       where,
-      select: memberSelect,
+      select: memberListSelect,
       orderBy: [{ name: 'asc' }, { createdAt: 'desc' }],
       take: 500,
     })
@@ -85,7 +100,7 @@ export async function listMembers(req, res) {
   const [items, total] = await Promise.all([
     prisma.user.findMany({
       where,
-      select: memberSelect,
+      select: memberListSelect,
       orderBy: [{ name: 'asc' }, { createdAt: 'desc' }],
       skip: (page - 1) * limit,
       take: limit,
@@ -94,6 +109,61 @@ export async function listMembers(req, res) {
   ])
 
   res.json({ data: items, pagination: { page, limit, total, pages: Math.ceil(total / limit) } })
+}
+
+export async function globalSearch(req, res) {
+  const search = typeof req.query.search === 'string' ? req.query.search.trim().slice(0, 80) : ''
+  const limit = Math.min(20, Math.max(1, Number.parseInt(req.query.limit, 10) || 6))
+  const departments = parseListQueryParam(req.query.departments)
+  const workingFields = parseListQueryParam(req.query.workingFields)
+  const filterWhere = buildUserFilterWhere(departments, workingFields)
+
+  if (!search && departments.length === 0 && workingFields.length === 0) {
+    return res.json({ data: { members: [], posts: [] } })
+  }
+
+  const [candidateMembers, candidatePosts] = await Promise.all([
+    prisma.user.findMany({
+      where: {
+        accountStatus: 'ACTIVE',
+        role: { in: MEMBER_ROLES },
+        ...filterWhere,
+      },
+      select: memberListSelect,
+      orderBy: [{ name: 'asc' }, { createdAt: 'desc' }],
+      take: 500,
+    }),
+    prisma.post.findMany({
+      where: {
+        isModerated: false,
+        ...buildPostVisibilityWhere(req.user),
+        author: {
+          accountStatus: 'ACTIVE',
+          ...filterWhere,
+        },
+      },
+      include: {
+        ...postInclude,
+        savedBy: { where: { userId: req.user.sub }, select: { id: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 250,
+    }),
+  ])
+
+  const rankedMembers = search ? rankMembersByQuery(candidateMembers, search) : candidateMembers
+  const rankedPosts = search ? rankPostsByQuery(candidatePosts, search) : candidatePosts
+
+  res.json({
+    data: {
+      members: rankedMembers.slice(0, limit),
+      posts: rankedPosts.slice(0, limit).map((post) => serializePost(post, req.user.sub)),
+      totals: {
+        members: rankedMembers.length,
+        posts: rankedPosts.length,
+      },
+    },
+  })
 }
 
 export async function listConnections(req, res) {

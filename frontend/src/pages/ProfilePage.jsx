@@ -28,6 +28,7 @@ import Card from '../components/ui/Card.jsx'
 import Input from '../components/ui/Input.jsx'
 import Modal from '../components/ui/Modal.jsx'
 import RoleBadge from '../components/ui/RoleBadge.jsx'
+import { STANDARD_DEPARTMENTS, STANDARD_WORKING_FIELDS } from '../components/feed/filterPresets.js'
 import { useAuth } from '../hooks/useAuth.js'
 import api from '../services/api.js'
 
@@ -227,15 +228,25 @@ function ProfilePage() {
     event.preventDefault()
     setSaving(true)
     const patch = Object.fromEntries(
-      ['name', 'headline', 'bio', 'department', 'graduationYear', 'location', 'company', 'jobTitle', 'website']
+      ['name', 'headline', 'bio', 'department', 'workingField', 'graduationYear', 'location', 'company', 'jobTitle', 'website']
         .map((key) => [key, form[key] === '' ? null : form[key]])
         .filter(([key]) => Object.hasOwn(form, key)),
     )
     if (patch.graduationYear) patch.graduationYear = Number(patch.graduationYear)
+    if (Object.hasOwn(form, 'skillsInput')) {
+      patch.skills = String(form.skillsInput || '')
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .slice(0, 25)
+    }
     try {
       const { data } = await api.patch('/profiles/me', patch)
       setProfile((current) => (current ? { ...current, ...data.data } : data.data))
-      setForm(data.data)
+      setForm({
+        ...data.data,
+        skillsInput: Array.isArray(data.data.skills) ? data.data.skills.join(', ') : '',
+      })
       setUser(data.data)
       setEditing(false)
       toast.success('Your profile was updated.')
@@ -389,7 +400,7 @@ function ProfilePage() {
               )}
             </div>
             <p>{profile.headline || `${profile.role === 'ALUMNI' ? 'Alumni' : profile.role === 'STAFF' ? 'Staff' : 'Student'} at ${brandName}`}</p>
-            <small>{[profile.department, profile.graduationYear && `Class of ${profile.graduationYear}`, profile.location].filter(Boolean).join(' · ')}</small>
+            <small>{[profile.department, profile.workingField, profile.graduationYear && `Class of ${profile.graduationYear}`, profile.location].filter(Boolean).join(' · ')}</small>
           </div>
           <div className="profile-hero__actions">
             {isOwn ? (
@@ -397,7 +408,21 @@ function ProfilePage() {
                 <Button variant="secondary" onClick={openAvatarModal}>
                   <Camera size={15} /> {profile.profileImageUrl ? 'Change photo' : 'Add photo'}
                 </Button>
-                <Button variant="secondary" onClick={() => setEditing((value) => !value)}>
+                <Button
+                  variant="secondary"
+                  onClick={() =>
+                    setEditing((value) => {
+                      const next = !value
+                      if (next) {
+                        setForm({
+                          ...profile,
+                          skillsInput: Array.isArray(profile.skills) ? profile.skills.join(', ') : '',
+                        })
+                      }
+                      return next
+                    })
+                  }
+                >
                   <UserRound size={15} /> {editing ? 'Cancel edit' : 'Edit profile'}
                 </Button>
               </>
@@ -489,8 +514,38 @@ function ProfilePage() {
               <textarea value={form.bio || ''} onChange={(e) => setForm({ ...form, bio: e.target.value })} maxLength={3000} rows={4} placeholder="Share a little about your work, interests and goals." />
             </label>
             <div className="profile-edit__row">
-              <Input label="Department" value={form.department || ''} onChange={(e) => setForm({ ...form, department: e.target.value })} maxLength={120} />
+              <Input
+                label="Department"
+                list="profile-department-options"
+                value={form.department || ''}
+                onChange={(e) => setForm({ ...form, department: e.target.value })}
+                maxLength={120}
+                placeholder="e.g. CSE, IT, ECE, AI & DS"
+              />
+              <datalist id="profile-department-options">
+                {STANDARD_DEPARTMENTS.map((dept) => <option key={dept} value={dept} />)}
+              </datalist>
+              <Input
+                label="Working field"
+                list="profile-working-field-options"
+                value={form.workingField || ''}
+                onChange={(e) => setForm({ ...form, workingField: e.target.value })}
+                maxLength={120}
+                placeholder="e.g. Data Science, Software Development"
+              />
+              <datalist id="profile-working-field-options">
+                {STANDARD_WORKING_FIELDS.map((field) => <option key={field} value={field} />)}
+              </datalist>
+            </div>
+            <div className="profile-edit__row">
               <Input label="Graduation year" type="number" min={1950} max={new Date().getFullYear() + 8} value={form.graduationYear || ''} onChange={(e) => setForm({ ...form, graduationYear: e.target.value })} />
+              <Input
+                label="Skills (comma-separated)"
+                value={form.skillsInput ?? (Array.isArray(form.skills) ? form.skills.join(', ') : '')}
+                onChange={(e) => setForm({ ...form, skillsInput: e.target.value })}
+                maxLength={400}
+                placeholder="e.g. Python, React, Cloud Architecture"
+              />
             </div>
             <div className="profile-edit__row">
               <Input label="Company" value={form.company || ''} onChange={(e) => setForm({ ...form, company: e.target.value })} maxLength={120} />
@@ -520,9 +575,28 @@ function ProfilePage() {
           </div>
           <div className="profile-detail">
             {profile.department && <p><GraduationCap size={15} /> {profile.department}{profile.graduationYear ? ` · Class of ${profile.graduationYear}` : ''}</p>}
-            {(profile.company || profile.jobTitle) && <p><BriefcaseBusiness size={15} /> {[profile.jobTitle, profile.company].filter(Boolean).join(' at ')}</p>}
+            {(profile.workingField || profile.company || profile.jobTitle) && (
+              <p>
+                <BriefcaseBusiness size={15} />{' '}
+                {[
+                  [profile.jobTitle, profile.company].filter(Boolean).join(' at '),
+                  profile.workingField,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </p>
+            )}
             {profile.location && <p><MapPin size={15} /> {profile.location}</p>}
-            {!profile.department && !profile.company && !profile.location && <p className="muted">Education and career details have not been added.</p>}
+            {Array.isArray(profile.skills) && profile.skills.length > 0 && (
+              <div className="profile-skills-list" aria-label="Skills">
+                {profile.skills.map((skill) => (
+                  <span key={skill} className="profile-skill-chip">{skill}</span>
+                ))}
+              </div>
+            )}
+            {!profile.department && !profile.workingField && !profile.company && !profile.location && (!profile.skills || profile.skills.length === 0) && (
+              <p className="muted">Education and career details have not been added.</p>
+            )}
           </div>
         </Card>
       </div>

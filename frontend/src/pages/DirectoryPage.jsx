@@ -1,8 +1,10 @@
 import { brandName } from '../brand.js'
-import { ArrowUpRight, BriefcaseBusiness, CalendarDays, Check, Clock, GraduationCap, MapPin, MessageCircle, Search, UserMinus } from 'lucide-react'
+import { ArrowUpRight, BriefcaseBusiness, CalendarDays, Check, Clock, GraduationCap, MapPin, MessageCircle, Search, SlidersHorizontal, UserMinus } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import toast from 'react-hot-toast'
 import { Link, useSearchParams } from 'react-router-dom'
+import FilterPanel, { ActiveFilterChips } from '../components/feed/FilterPanel.jsx'
+import PostCard from '../components/feed/PostCard.jsx'
 import Avatar from '../components/ui/Avatar.jsx'
 import Badge from '../components/ui/Badge.jsx'
 import Button from '../components/ui/Button.jsx'
@@ -38,6 +40,8 @@ const JOB_TABS = [
 function AlumniItem({ item, currentUser }) {
   const showMessage = Boolean(currentUser && currentUser.id !== item.id)
   const memberRole = item.role || 'ALUMNI'
+  const roleSummary = [item.jobTitle, item.company].filter(Boolean).join(' at ')
+  const skills = Array.isArray(item.skills) ? item.skills.filter(Boolean) : []
   return (
     <Card className="directory-person">
       <Avatar name={item.name} src={item.profileImageUrl} size="large" />
@@ -45,9 +49,26 @@ function AlumniItem({ item, currentUser }) {
         <div className="directory-person__title">
           <h2>{item.name}</h2>
           <RoleBadge role={memberRole} />
+          {item.workingField && <Badge tone="blue">{item.workingField}</Badge>}
         </div>
-        <p>{item.headline || [item.jobTitle, item.company].filter(Boolean).join(' at ') || `${brandName} member`}</p>
-        <small>{[item.department, item.graduationYear && `Class of ${item.graduationYear}`, item.location].filter(Boolean).join(' · ') || 'College community member'}</small>
+        <p>{item.headline || roleSummary || `${brandName} member`}</p>
+        <small>
+          {[
+            item.department,
+            roleSummary && item.headline ? roleSummary : null,
+            item.graduationYear && `Class of ${item.graduationYear}`,
+            item.location,
+          ]
+            .filter(Boolean)
+            .join(' · ') || 'College community member'}
+        </small>
+        {skills.length > 0 && (
+          <div className="profile-skills-list" style={{ marginTop: '8px' }}>
+            {skills.slice(0, 5).map((skill) => (
+              <span key={skill} className="profile-skill-chip">{skill}</span>
+            ))}
+          </div>
+        )}
         <div className="directory-person__actions">
           <Link className="text-link" to={`/profile/${item.id}`}>View profile <ArrowUpRight size={14} /></Link>
           {showMessage && (
@@ -168,7 +189,11 @@ function DirectoryPageInner({ kind, initialSearch, initialTab }) {
   const [search, setSearch] = useState(initialSearch)
   const [memberRole, setMemberRole] = useState(initialTab === 'connections' && currentUser ? 'CONNECTIONS' : 'ALUMNI')
   const [jobType, setJobType] = useState('all')
+  const [filterDepartments, setFilterDepartments] = useState([])
+  const [filterWorkingFields, setFilterWorkingFields] = useState([])
+  const [filterOpen, setFilterOpen] = useState(false)
   const [items, setItems] = useState([])
+  const [matchingPosts, setMatchingPosts] = useState([])
   const [pendingInbound, setPendingInbound] = useState([])
   const [pendingOutbound, setPendingOutbound] = useState([])
   const [removeTarget, setRemoveTarget] = useState(null)
@@ -180,6 +205,10 @@ function DirectoryPageInner({ kind, initialSearch, initialTab }) {
   const [pageNumber, setPageNumber] = useState(1)
   const [pages, setPages] = useState(1)
   const [retry, setRetry] = useState(0)
+
+  const departmentsParam = filterDepartments.join(',')
+  const workingFieldsParam = filterWorkingFields.join(',')
+  const activeFilterCount = filterDepartments.length + filterWorkingFields.length
 
   useEffect(() => {
     let active = true
@@ -197,15 +226,23 @@ function DirectoryPageInner({ kind, initialSearch, initialTab }) {
             if (!active) return
             const needle = search.trim().toLowerCase()
             const filterBySearch = (row) => {
-              if (!needle) return true
               const p = row.peer || {}
-              return [p.name, p.headline, p.department, p.company, p.location].some((val) =>
+              if (filterDepartments.length > 0 && !filterDepartments.some((d) => p.department?.toLowerCase() === d.toLowerCase())) {
+                return false
+              }
+              if (filterWorkingFields.length > 0 && !filterWorkingFields.some((f) => p.workingField?.toLowerCase() === f.toLowerCase())) {
+                return false
+              }
+              if (!needle) return true
+              const skillsText = Array.isArray(p.skills) ? p.skills.join(' ') : ''
+              return [p.name, p.headline, p.department, p.workingField, p.jobTitle, p.company, p.location, skillsText].some((val) =>
                 val?.toLowerCase().includes(needle),
               )
             }
             setItems((acceptedRes.data?.data ?? []).filter(filterBySearch))
             setPendingInbound((inboundRes.data?.data ?? []).filter(filterBySearch))
             setPendingOutbound((outboundRes.data?.data ?? []).filter(filterBySearch))
+            setMatchingPosts([])
             setCommunityNotices([])
             setPages(1)
           })
@@ -213,6 +250,7 @@ function DirectoryPageInner({ kind, initialSearch, initialTab }) {
             if (active) {
               setError(true)
               setItems([])
+              setMatchingPosts([])
               setPendingInbound([])
               setPendingOutbound([])
             }
@@ -229,18 +267,45 @@ function DirectoryPageInner({ kind, initialSearch, initialTab }) {
           : kind === 'events'
             ? '/public/events'
             : '/public/jobs'
-      api.get(endpoint, {
-        params: {
-          page: pageNumber,
-          limit: 12,
-          ...(search.trim() ? { search: search.trim() } : {}),
-          ...(useMemberEndpoint && memberRole !== 'ALL' ? { role: memberRole } : {}),
-          ...(kind === 'jobs' ? { type: jobType } : {}),
-        },
-      })
-        .then(({ data }) => {
+      const shouldFetchGlobalPosts =
+        kind === 'alumni' &&
+        Boolean(currentUser) &&
+        memberRole !== 'CONNECTIONS' &&
+        (Boolean(search.trim()) || Boolean(departmentsParam) || Boolean(workingFieldsParam))
+
+      const requests = [
+        api.get(endpoint, {
+          params: {
+            page: pageNumber,
+            limit: 12,
+            ...(search.trim() ? { search: search.trim() } : {}),
+            ...(useMemberEndpoint && memberRole !== 'ALL' ? { role: memberRole } : {}),
+            ...(kind === 'alumni' && departmentsParam ? { departments: departmentsParam } : {}),
+            ...(kind === 'alumni' && workingFieldsParam ? { workingFields: workingFieldsParam } : {}),
+            ...(kind === 'jobs' ? { type: jobType } : {}),
+          },
+        }),
+      ]
+
+      if (shouldFetchGlobalPosts) {
+        requests.push(
+          api.get('/network/global-search', {
+            params: {
+              ...(search.trim() ? { search: search.trim() } : {}),
+              ...(departmentsParam ? { departments: departmentsParam } : {}),
+              ...(workingFieldsParam ? { workingFields: workingFieldsParam } : {}),
+              limit: 6,
+            },
+          }).catch(() => ({ data: { data: { posts: [] } } })),
+        )
+      }
+
+      Promise.all(requests)
+        .then(([primaryRes, globalRes]) => {
           if (!active) return
+          const { data } = primaryRes
           setItems(data.data ?? [])
+          setMatchingPosts(globalRes?.data?.data?.posts ?? [])
           setPendingInbound([])
           setPendingOutbound([])
           setCommunityNotices(data.communityNotices ?? [])
@@ -250,13 +315,14 @@ function DirectoryPageInner({ kind, initialSearch, initialTab }) {
           if (active) {
             setError(true)
             setItems([])
+            setMatchingPosts([])
             setCommunityNotices([])
           }
         })
         .finally(() => { if (active) setLoading(false) })
     }, search ? 280 : 0)
     return () => { active = false; clearTimeout(timer) }
-  }, [kind, search, memberRole, jobType, pageNumber, retry, currentUser])
+  }, [kind, search, memberRole, jobType, departmentsParam, workingFieldsParam, filterDepartments, filterWorkingFields, pageNumber, retry, currentUser])
 
   async function handleRespondRequest(requestId, status) {
     try {
@@ -317,7 +383,24 @@ function DirectoryPageInner({ kind, initialSearch, initialTab }) {
   }
 
   const isConnectionsTab = kind === 'alumni' && currentUser && memberRole === 'CONNECTIONS'
-  const hasContent = items.length > 0 || communityNotices.length > 0 || pendingInbound.length > 0 || pendingOutbound.length > 0
+  const hasContent =
+    items.length > 0 ||
+    matchingPosts.length > 0 ||
+    communityNotices.length > 0 ||
+    pendingInbound.length > 0 ||
+    pendingOutbound.length > 0
+
+  function applyFilters({ departments, workingFields }) {
+    setFilterDepartments(departments)
+    setFilterWorkingFields(workingFields)
+    setPageNumber(1)
+  }
+
+  function clearFilters() {
+    setFilterDepartments([])
+    setFilterWorkingFields([])
+    setPageNumber(1)
+  }
 
   return (
     <main className="directory-page container page-enter">
@@ -367,18 +450,52 @@ function DirectoryPageInner({ kind, initialSearch, initialTab }) {
         )}
 
         {(kind === 'alumni' || kind === 'jobs') && (
-          <div className="directory-search">
-            <Search size={17} />
-            <Input
-              aria-label={`Search ${page.title.toLowerCase()}`}
-              value={search}
-              onChange={(event) => {
-                setSearch(event.target.value)
-                setPageNumber(1)
-              }}
-              placeholder={kind === 'alumni' ? 'Search by name, role, company or location' : 'Search by role, company or location'}
-            />
+          <div className="directory-search-row">
+            <div className="directory-search">
+              <Search size={17} />
+              <Input
+                aria-label={`Search ${page.title.toLowerCase()}`}
+                value={search}
+                onChange={(event) => {
+                  setSearch(event.target.value)
+                  setPageNumber(1)
+                }}
+                placeholder={
+                  kind === 'alumni'
+                    ? 'Search name, dept, working field, job title, company or skills'
+                    : 'Search by role, company or location'
+                }
+              />
+            </div>
+            {kind === 'alumni' && (
+              <button
+                type="button"
+                className={`filter-btn${activeFilterCount > 0 ? ' filter-btn--active' : ''}`}
+                onClick={() => setFilterOpen(true)}
+                aria-label="Open department and working field filters"
+              >
+                <SlidersHorizontal size={16} />
+                <span>Filter</span>
+                {activeFilterCount > 0 && <span className="filter-btn__count">{activeFilterCount}</span>}
+              </button>
+            )}
           </div>
+        )}
+
+        {kind === 'alumni' && activeFilterCount > 0 && (
+          <ActiveFilterChips
+            departments={filterDepartments}
+            workingFields={filterWorkingFields}
+            onRemoveDepartment={(dept) => {
+              setFilterDepartments((prev) => prev.filter((item) => item !== dept))
+              setPageNumber(1)
+            }}
+            onRemoveWorkingField={(field) => {
+              setFilterWorkingFields((prev) => prev.filter((item) => item !== field))
+              setPageNumber(1)
+            }}
+            onClearAll={clearFilters}
+          />
         )}
       </div>
 
@@ -531,8 +648,26 @@ function DirectoryPageInner({ kind, initialSearch, initialTab }) {
         <Card>
           <EmptyState
             icon={Icon}
-            title={search ? 'No matches found' : `No ${kind === 'alumni' ? 'verified alumni' : kind === 'events' ? 'upcoming events' : 'open opportunities'} yet`}
-            description={search ? 'Try another name or search term.' : 'As the network grows, community information will appear here.'}
+            title={search || activeFilterCount > 0 ? 'No matches found' : `No ${kind === 'alumni' ? 'verified alumni' : kind === 'events' ? 'upcoming events' : 'open opportunities'} yet`}
+            description={
+              search || activeFilterCount > 0
+                ? 'Try clearing active filters or adjusting your search query.'
+                : 'As the network grows, community information will appear here.'
+            }
+            action={
+              (search || activeFilterCount > 0) ? (
+                <Button
+                  size="small"
+                  variant="secondary"
+                  onClick={() => {
+                    setSearch('')
+                    clearFilters()
+                  }}
+                >
+                  Clear search & filters
+                </Button>
+              ) : null
+            }
           />
         </Card>
       ) : (
@@ -557,6 +692,28 @@ function DirectoryPageInner({ kind, initialSearch, initialTab }) {
             </div>
           )}
 
+          {matchingPosts.length > 0 && (
+            <section className="legacy-opportunities" aria-label="Matching accessible posts">
+              <h2 className="legacy-opportunities__heading">Matching accessible posts ({matchingPosts.length})</h2>
+              <div className="post-list">
+                {matchingPosts.map((post) => (
+                  <PostCard
+                    key={post.id}
+                    post={post}
+                    currentUser={currentUser}
+                    onChange={(action, payload) => {
+                      if (action === 'deleted') {
+                        setMatchingPosts((curr) => curr.filter((item) => item.id !== post.id))
+                      } else if (action === 'updated' && payload) {
+                        setMatchingPosts((curr) => curr.map((item) => (item.id === payload.id ? payload : item)))
+                      }
+                    }}
+                  />
+                ))}
+              </div>
+            </section>
+          )}
+
           {communityNotices.length > 0 && (
             <section className="legacy-opportunities" aria-label="Shared in community feed">
               <h2 className="legacy-opportunities__heading">Shared in Community Feed</h2>
@@ -574,6 +731,18 @@ function DirectoryPageInner({ kind, initialSearch, initialTab }) {
             </div>
           )}
         </>
+      )}
+
+      {kind === 'alumni' && (
+        <FilterPanel
+          open={filterOpen}
+          onClose={() => setFilterOpen(false)}
+          selectedDepartments={filterDepartments}
+          selectedWorkingFields={filterWorkingFields}
+          onApply={applyFilters}
+          authenticated={Boolean(currentUser)}
+          roleScope={memberRole !== 'ALL' && memberRole !== 'CONNECTIONS' ? memberRole : undefined}
+        />
       )}
     </main>
   )

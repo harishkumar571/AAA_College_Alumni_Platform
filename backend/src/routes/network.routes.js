@@ -2,7 +2,9 @@ import { Router } from 'express'
 import { z } from 'zod'
 import {
   cancelConnectionRequest,
+  getFilterOptions,
   getUnreadMessageCount,
+  globalSearch,
   listConnections,
   listConversations,
   listMembers,
@@ -47,6 +49,8 @@ const sharePostSchema = z.object({
 })
 
 router.use(authenticate)
+router.get('/filter-options', getFilterOptions)
+router.get('/global-search', globalSearch)
 router.get('/members', listMembers)
 router.get('/connections', listConnections)
 router.post('/connections/:userId', connectLimiter, requireCsrf, validate(connectionUserParams.merge(connectionMessageSchema)), requestConnection)

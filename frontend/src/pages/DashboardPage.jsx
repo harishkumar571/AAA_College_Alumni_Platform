@@ -10,6 +10,7 @@ import {
   MessageCircle,
   Plus,
   Send,
+  SlidersHorizontal,
   UsersRound,
   Video,
   X,
@@ -17,6 +18,8 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react'
 import toast from 'react-hot-toast'
 import { Link, useSearchParams } from 'react-router-dom'
+import CustomCategoryInput from '../components/feed/CustomCategoryInput.jsx'
+import FilterPanel, { ActiveFilterChips } from '../components/feed/FilterPanel.jsx'
 import PostAudienceSelector from '../components/feed/PostAudienceSelector.jsx'
 import { DEFAULT_AUDIENCE_ROLES } from '../components/feed/audienceUtils.js'
 import PostCard from '../components/feed/PostCard.jsx'
@@ -40,11 +43,10 @@ const MAX_VIDEO_SECONDS = 60
 
 const categories = [
   ['', 'For you'],
-  ['NORMAL', 'Community'],
+  ['OTHERS', 'Others'],
   ['JOB', 'Jobs'],
   ['INTERNSHIP', 'Internships'],
   ['EVENT', 'Events'],
-  ['WEBINAR', 'Webinars'],
 ]
 const composerCategories = categories.filter(([value]) => value !== '')
 
@@ -78,6 +80,11 @@ function DashboardPage() {
   const [events, setEvents] = useState([])
   const [jobs, setJobs] = useState([])
   const [category, setCategory] = useState('')
+  const [selectedCustomCategory, setSelectedCustomCategory] = useState('')
+  const [usedCustomCategories, setUsedCustomCategories] = useState([])
+  const [filterDepartments, setFilterDepartments] = useState([])
+  const [filterWorkingFields, setFilterWorkingFields] = useState([])
+  const [filterOpen, setFilterOpen] = useState(false)
   const [page, setPage] = useState(1)
   const [hasMore, setHasMore] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -87,7 +94,8 @@ function DashboardPage() {
   const [composerOpen, setComposerOpen] = useState(false)
   const [posting, setPosting] = useState(false)
   const [mutationId, setMutationId] = useState(() => makeMutationId())
-  const [composerCategory, setComposerCategory] = useState('NORMAL')
+  const [composerCategory, setComposerCategory] = useState('OTHERS')
+  const [customCategory, setCustomCategory] = useState('')
   const [postTitle, setPostTitle] = useState('')
   const [body, setBody] = useState('')
   const [visibleToRoles, setVisibleToRoles] = useState(() => [...DEFAULT_AUDIENCE_ROLES])
@@ -134,9 +142,20 @@ function DashboardPage() {
     }
   }, [])
 
+  const departmentsParam = filterDepartments.join(',')
+  const workingFieldsParam = filterWorkingFields.join(',')
+  const activeFilterCount = filterDepartments.length + filterWorkingFields.length
+
   useEffect(() => {
     let active = true
-    const params = { page, limit: 12, ...(category ? { category } : {}) }
+    const params = {
+      page,
+      limit: 12,
+      ...(category ? { category } : {}),
+      ...(category === 'OTHERS' && selectedCustomCategory ? { customCategory: selectedCustomCategory } : {}),
+      ...(departmentsParam ? { departments: departmentsParam } : {}),
+      ...(workingFieldsParam ? { workingFields: workingFieldsParam } : {}),
+    }
     api.get('/posts', { params })
       .then(({ data }) => {
         if (!active) return
@@ -151,7 +170,7 @@ function DashboardPage() {
         if (active) setLoading(false)
       })
     return () => { active = false }
-  }, [category, page])
+  }, [category, selectedCustomCategory, departmentsParam, workingFieldsParam, page])
 
   const focusedPostId = searchParams.get('postId')
 
@@ -188,8 +207,15 @@ function DashboardPage() {
     api.get('/public/jobs', { params: { limit: 3 } }).then(({ data }) => setJobs(data.data ?? [])).catch(() => setJobs([]))
   }
 
+  function loadCustomCategories() {
+    api.get('/posts/custom-categories')
+      .then(({ data }) => setUsedCustomCategories(data.data?.used ?? []))
+      .catch(() => {})
+  }
+
   useEffect(() => {
     loadSidebarListings()
+    loadCustomCategories()
   }, [])
 
   useEffect(() => {
@@ -217,6 +243,7 @@ function DashboardPage() {
   const readyMediaIds = attachments.filter((item) => item.mediaId && !item.error).map((item) => item.mediaId)
   const hasFailedMedia = attachments.some((item) => item.error)
 
+  const isOthersMode = composerCategory === 'OTHERS'
   const isEventMode = composerCategory === 'EVENT'
   const isJobMode = composerCategory === 'JOB' || composerCategory === 'INTERNSHIP'
 
@@ -224,7 +251,7 @@ function DashboardPage() {
     if (!publisher) return undefined
     function handleOpenComposerEvent() {
       setMediaError('')
-      setComposerCategory('NORMAL')
+      setComposerCategory('OTHERS')
       setMutationId(makeMutationId())
       setComposerOpen(true)
     }
@@ -242,7 +269,7 @@ function DashboardPage() {
     }
   }, [publisher, searchParams, setSearchParams])
 
-  function openComposer(presetCategory = 'NORMAL', mediaKind = null) {
+  function openComposer(presetCategory = 'OTHERS', mediaKind = null) {
     setMediaError('')
     setComposerCategory(presetCategory)
     setMutationId(makeMutationId())
@@ -265,7 +292,8 @@ function DashboardPage() {
     }
     setAttachments([])
     setMediaError('')
-    setComposerCategory('NORMAL')
+    setComposerCategory('OTHERS')
+    setCustomCategory('')
     setPostTitle('')
     setBody('')
     setVisibleToRoles([...DEFAULT_AUDIENCE_ROLES])
@@ -431,6 +459,11 @@ function DashboardPage() {
       return
     }
 
+    if (isOthersMode && customCategory.trim().length < 2) {
+      setMediaError('Enter a category name (at least 2 characters) for an Others post.')
+      return
+    }
+
     if (visibleToRoles.length === 0) {
       setMediaError('Select at least one audience role before publishing.')
       return
@@ -440,6 +473,7 @@ function DashboardPage() {
       await api.get('/auth/csrf')
       const payload = {
         category: composerCategory,
+        ...(isOthersMode ? { customCategory: customCategory.trim() } : {}),
         body: body.trim(),
         visibleToRoles,
         clientMutationId: mutationId,
@@ -475,15 +509,23 @@ function DashboardPage() {
 
       const { data } = await api.post('/posts', payload)
       const created = data.data
-      if (!category || category === created.category) {
+      const matchesSelectedSubfilter =
+        !selectedCustomCategory ||
+        created.customCategory?.toLowerCase() === selectedCustomCategory.toLowerCase()
+
+      if ((!category || category === created.category) && matchesSelectedSubfilter) {
         setPosts((current) => (current.some((p) => p.id === created.id) ? current : [created, ...current]))
       } else {
         setLoading(true)
-        setCategory(created.category)
+        setCategory(created.category === 'NORMAL' ? 'OTHERS' : created.category)
+        setSelectedCustomCategory('')
         setPage(1)
         setPosts([])
       }
 
+      if (isOthersMode) {
+        loadCustomCategories()
+      }
       if (isEventMode || isJobMode) {
         loadSidebarListings()
       }
@@ -512,6 +554,7 @@ function DashboardPage() {
     !isUploadingMedia &&
     !hasFailedMedia &&
     visibleToRoles.length > 0 &&
+    (!isOthersMode || customCategory.trim().length >= 2) &&
     (isEventMode
       ? eventTitle.trim().length >= 3 && Boolean(eventStartsAt) && body.trim().length >= 10
       : isJobMode
@@ -533,7 +576,7 @@ function DashboardPage() {
             <MessageCircle size={15} /> Messages
           </Button>
           {publisher && (
-            <Button size="small" onClick={() => openComposer('NORMAL')}>
+            <Button size="small" onClick={() => openComposer('OTHERS')}>
               <Plus size={15} /> Create Post
             </Button>
           )}
@@ -590,7 +633,7 @@ function DashboardPage() {
                 <button
                   type="button"
                   className="start-post-trigger"
-                  onClick={() => openComposer('NORMAL')}
+                  onClick={() => openComposer('OTHERS')}
                 >
                   Start a post with your college network
                 </button>
@@ -599,7 +642,7 @@ function DashboardPage() {
                 <button
                   type="button"
                   className="start-post-shortcut"
-                  onClick={() => openComposer('NORMAL', 'IMAGE')}
+                  onClick={() => openComposer('OTHERS', 'IMAGE')}
                 >
                   <ImagePlus size={18} className="shortcut-icon--photo" />
                   <span>Photo</span>
@@ -607,7 +650,7 @@ function DashboardPage() {
                 <button
                   type="button"
                   className="start-post-shortcut"
-                  onClick={() => openComposer('NORMAL', 'VIDEO')}
+                  onClick={() => openComposer('OTHERS', 'VIDEO')}
                 >
                   <Video size={18} className="shortcut-icon--video" />
                   <span>Video</span>
@@ -632,23 +675,98 @@ function DashboardPage() {
             </Card>
           )}
 
-          <div className="feed-filter" aria-label="Filter community posts">
-            {categories.map(([value, label]) => (
+          <div className="feed-toolbar">
+            <div className="feed-filter" aria-label="Filter community posts">
+              {categories.map(([value, label]) => (
+                <button
+                  className={category === value ? 'feed-filter__button feed-filter__button--active' : 'feed-filter__button'}
+                  key={label}
+                  type="button"
+                  onClick={() => {
+                    setLoading(true)
+                    setCategory(value)
+                    if (value !== 'OTHERS') setSelectedCustomCategory('')
+                    setPage(1)
+                    setPosts([])
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              className={`filter-btn filter-btn--compact${activeFilterCount > 0 ? ' filter-btn--active' : ''}`}
+              onClick={() => setFilterOpen(true)}
+              aria-label="Filter posts by department or working field"
+            >
+              <SlidersHorizontal size={15} />
+              <span className="filter-btn__label">Filter</span>
+              {activeFilterCount > 0 && <span className="filter-btn__count">{activeFilterCount}</span>}
+            </button>
+          </div>
+
+          {category === 'OTHERS' && usedCustomCategories.length > 0 && (
+            <div className="others-subfilter-bar" role="region" aria-label="Filter by custom category">
               <button
-                className={category === value ? 'feed-filter__button feed-filter__button--active' : 'feed-filter__button'}
-                key={label}
                 type="button"
+                className={!selectedCustomCategory ? 'others-subfilter-chip others-subfilter-chip--active' : 'others-subfilter-chip'}
                 onClick={() => {
                   setLoading(true)
-                  setCategory(value)
+                  setSelectedCustomCategory('')
                   setPage(1)
                   setPosts([])
                 }}
               >
-                {label}
+                All Others
               </button>
-            ))}
-          </div>
+              {usedCustomCategories.map((catName) => {
+                const isSelected = selectedCustomCategory.toLowerCase() === catName.toLowerCase()
+                return (
+                  <button
+                    key={catName}
+                    type="button"
+                    className={isSelected ? 'others-subfilter-chip others-subfilter-chip--active' : 'others-subfilter-chip'}
+                    onClick={() => {
+                      setLoading(true)
+                      setSelectedCustomCategory(isSelected ? '' : catName)
+                      setPage(1)
+                      setPosts([])
+                    }}
+                  >
+                    {catName}
+                  </button>
+                )
+              })}
+            </div>
+          )}
+
+          {activeFilterCount > 0 && (
+            <ActiveFilterChips
+              departments={filterDepartments}
+              workingFields={filterWorkingFields}
+              onRemoveDepartment={(dept) => {
+                setLoading(true)
+                setFilterDepartments((prev) => prev.filter((item) => item !== dept))
+                setPage(1)
+                setPosts([])
+              }}
+              onRemoveWorkingField={(field) => {
+                setLoading(true)
+                setFilterWorkingFields((prev) => prev.filter((item) => item !== field))
+                setPage(1)
+                setPosts([])
+              }}
+              onClearAll={() => {
+                setLoading(true)
+                setFilterDepartments([])
+                setFilterWorkingFields([])
+                setPage(1)
+                setPosts([])
+              }}
+            />
+          )}
+
           {loading && page === 1 && (
             <div className="feed-skeletons">
               <Card><Skeleton height={40} /><Skeleton height={95} /><Skeleton height={30} /></Card>
@@ -659,8 +777,30 @@ function DashboardPage() {
             <Card>
               <EmptyState
                 icon={FileText}
-                title="Your feed is ready"
-                description="There are no posts in this view yet. Check back soon or switch categories."
+                title={activeFilterCount > 0 || selectedCustomCategory ? 'No matching posts found' : 'Your feed is ready'}
+                description={
+                  activeFilterCount > 0 || selectedCustomCategory
+                    ? 'Try clearing department/working field filters or choosing another category.'
+                    : 'There are no posts in this view yet. Check back soon or switch categories.'
+                }
+                action={
+                  activeFilterCount > 0 || selectedCustomCategory ? (
+                    <Button
+                      size="small"
+                      variant="secondary"
+                      onClick={() => {
+                        setLoading(true)
+                        setFilterDepartments([])
+                        setFilterWorkingFields([])
+                        setSelectedCustomCategory('')
+                        setPage(1)
+                        setPosts([])
+                      }}
+                    >
+                      Clear filters
+                    </Button>
+                  ) : null
+                }
               />
             </Card>
           )}
@@ -768,6 +908,14 @@ function DashboardPage() {
               />
             )}
           </div>
+
+          {isOthersMode && (
+            <CustomCategoryInput
+              value={customCategory}
+              onChange={setCustomCategory}
+              disabled={posting}
+            />
+          )}
 
           {isEventMode && (
             <div className="composer-structured-fields">
@@ -981,6 +1129,21 @@ function DashboardPage() {
           </div>
         </form>
       </Modal>
+
+      <FilterPanel
+        open={filterOpen}
+        onClose={() => setFilterOpen(false)}
+        selectedDepartments={filterDepartments}
+        selectedWorkingFields={filterWorkingFields}
+        onApply={({ departments, workingFields }) => {
+          setLoading(true)
+          setFilterDepartments(departments)
+          setFilterWorkingFields(workingFields)
+          setPage(1)
+          setPosts([])
+        }}
+        authenticated
+      />
     </main>
   )
 }

@@ -9,6 +9,7 @@ import {
   deletePost,
   getPostById,
   listComments,
+  listCustomCategories,
   listPosts,
   listSavedPosts,
   reportPost,
@@ -80,7 +81,11 @@ const jobDetailsSchema = z.object({
 
 const createSchema = z.object({
   body: z.object({
-    category: z.enum(postCategories).default('NORMAL'),
+    category: z.enum(postCategories).default('OTHERS'),
+    customCategory: z.preprocess(
+      (value) => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : value),
+      z.string().max(50).optional().nullable(),
+    ),
     title: optionalText(180),
     body: z.string().trim().max(5000).optional().default(''),
     visibleToRoles: audienceRolesSchema.optional().default(AUDIENCE_ROLES),
@@ -89,6 +94,13 @@ const createSchema = z.object({
     eventDetails: eventDetailsSchema.optional(),
     jobDetails: jobDetailsSchema.optional(),
   }).superRefine((data, ctx) => {
+    if (data.category === 'OTHERS' && (!data.customCategory || data.customCategory.length < 2)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['customCategory'],
+        message: 'Provide a category name of at least 2 characters for Others posts',
+      })
+    }
     if (data.category === 'EVENT') {
       if (!data.eventDetails) {
         ctx.addIssue({
@@ -133,6 +145,10 @@ const updateSchema = z.object({
   body: z.object({
     title: optionalText(180).nullable(),
     body: z.string().trim().min(1, 'Post text cannot be empty').max(5000).optional(),
+    customCategory: z.preprocess(
+      (value) => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : value),
+      z.string().min(2).max(50).nullable().optional(),
+    ),
     visibleToRoles: audienceRolesSchema.optional(),
     eventDetails: eventDetailsSchema.partial().optional(),
     jobDetails: jobDetailsSchema.partial().optional(),
@@ -152,6 +168,7 @@ const reportReviewSchema = z.object({
 })
 
 router.use(authenticate)
+router.get('/custom-categories', listCustomCategories)
 router.get('/saved', listSavedPosts)
 router.get('/', validate(listPostsSchema), listPosts)
 router.get('/:postId', validate(idParams), getPostById)

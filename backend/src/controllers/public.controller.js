@@ -1,9 +1,15 @@
 import { prisma } from '../config/database.js'
+import { buildUserFilterWhere, getAvailableFilterOptions, parseListQueryParam } from '../utils/filterHelpers.js'
 import { rankMembersByQuery } from '../utils/fuzzySearch.js'
 import { buildListingSourcePostWhere, buildPostVisibilityWhere } from '../utils/postVisibility.js'
 
 const pageSchema = (value, fallback) => Math.max(1, Number.parseInt(value, 10) || fallback)
 const takeSchema = (value) => Math.min(30, Math.max(1, Number.parseInt(value, 10) || 12))
+
+export async function getPublicFilterOptions(_req, res) {
+  const options = await getAvailableFilterOptions({ role: 'ALUMNI' })
+  res.json({ data: options })
+}
 
 export async function getPublicStats(req, res) {
   const now = new Date()
@@ -35,12 +41,16 @@ export async function listPublicAlumni(req, res) {
   const limit = takeSchema(req.query.limit)
   const search = typeof req.query.search === 'string' ? req.query.search.trim().slice(0, 80) : ''
   const department = typeof req.query.department === 'string' ? req.query.department.trim().slice(0, 80) : ''
+  const departments = parseListQueryParam(req.query.departments)
+  const workingFields = parseListQueryParam(req.query.workingFields)
+  const filterWhere = buildUserFilterWhere(departments, workingFields)
   const year = Number.parseInt(req.query.graduationYear, 10)
   const where = {
     role: 'ALUMNI',
     accountStatus: 'ACTIVE',
     ...(department ? { department: { contains: department, mode: 'insensitive' } } : {}),
     ...(Number.isInteger(year) ? { graduationYear: year } : {}),
+    ...filterWhere,
   }
   const alumniSelect = {
     id: true,
@@ -49,6 +59,8 @@ export async function listPublicAlumni(req, res) {
     alumniVerified: true,
     headline: true,
     department: true,
+    workingField: true,
+    skills: true,
     graduationYear: true,
     location: true,
     company: true,

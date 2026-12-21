@@ -45,9 +45,10 @@ const memberLinks = [
   ['About', '/about', Info],
 ]
 
-function useMemberSearch(user, initialQuery) {
+function useGlobalSearch(user, initialQuery) {
   const [searchQuery, setSearchQuery] = useState(initialQuery)
-  const [results, setResults] = useState([])
+  const [members, setMembers] = useState([])
+  const [posts, setPosts] = useState([])
   const [searching, setSearching] = useState(false)
   const [activeIndex, setActiveIndex] = useState(-1)
 
@@ -58,25 +59,50 @@ function useMemberSearch(user, initialQuery) {
     const controller = new AbortController()
     const timer = setTimeout(() => {
       setSearching(true)
-      const endpoint = user ? '/network/members' : '/public/alumni'
-      api.get(endpoint, {
-        params: { search: trimmed, limit: 8 },
-        signal: controller.signal,
-      })
-        .then(({ data }) => {
-          setResults(data.data ?? [])
-          setActiveIndex(-1)
+      if (user) {
+        api.get('/network/global-search', {
+          params: { search: trimmed, limit: 6 },
+          signal: controller.signal,
         })
-        .catch(() => {
-          if (!controller.signal.aborted) {
-            setResults([])
-          }
+          .then(({ data }) => {
+            const payload = data.data ?? {}
+            setMembers(payload.members ?? [])
+            setPosts(payload.posts ?? [])
+            setActiveIndex(-1)
+          })
+          .catch(() => {
+            if (!controller.signal.aborted) {
+              setMembers([])
+              setPosts([])
+            }
+          })
+          .finally(() => {
+            if (!controller.signal.aborted) {
+              setSearching(false)
+            }
+          })
+      } else {
+        api.get('/public/alumni', {
+          params: { search: trimmed, limit: 8 },
+          signal: controller.signal,
         })
-        .finally(() => {
-          if (!controller.signal.aborted) {
-            setSearching(false)
-          }
-        })
+          .then(({ data }) => {
+            setMembers(data.data ?? [])
+            setPosts([])
+            setActiveIndex(-1)
+          })
+          .catch(() => {
+            if (!controller.signal.aborted) {
+              setMembers([])
+              setPosts([])
+            }
+          })
+          .finally(() => {
+            if (!controller.signal.aborted) {
+              setSearching(false)
+            }
+          })
+      }
     }, 240)
 
     return () => {
@@ -88,25 +114,40 @@ function useMemberSearch(user, initialQuery) {
   function updateQuery(nextVal) {
     setSearchQuery(nextVal)
     if (!nextVal.trim()) {
-      setResults([])
+      setMembers([])
+      setPosts([])
       setSearching(false)
       setActiveIndex(-1)
     }
   }
 
-  return { searchQuery, updateQuery, results, searching, activeIndex, setActiveIndex }
+  return { searchQuery, updateQuery, members, posts, searching, activeIndex, setActiveIndex }
 }
 
 function formatMemberSubline(member) {
+  const roleInfo = [member.jobTitle, member.company].filter(Boolean).join(' at ')
   return (
     [
       member.department,
+      member.workingField,
+      roleInfo || (!member.department && !member.workingField ? member.headline : null),
       member.graduationYear ? `Class of ${member.graduationYear}` : null,
-      !member.department && !member.graduationYear ? member.company || member.headline : null,
     ]
       .filter(Boolean)
+      .slice(0, 3)
       .join(' · ') || 'College community member'
   )
+}
+
+function formatPostSnippet(post) {
+  const label = post.category === 'OTHERS' && post.customCategory
+    ? post.customCategory
+    : post.category === 'OTHERS'
+      ? 'Others'
+      : post.category
+  const title = post.title || (post.body ? `${post.body.slice(0, 72)}${post.body.length > 72 ? '…' : ''}` : 'Community post')
+  const meta = [label, post.author?.name, post.author?.department].filter(Boolean).join(' · ')
+  return { title, meta }
 }
 
 function MemberSearchBox({
@@ -115,14 +156,18 @@ function MemberSearchBox({
   onNavigate,
   className = '',
 }) {
-  const { searchQuery, updateQuery, results, searching, activeIndex, setActiveIndex } =
-    useMemberSearch(user, initialQuery)
+  const { searchQuery, updateQuery, members, posts, searching, activeIndex, setActiveIndex } =
+    useGlobalSearch(user, initialQuery)
   const [dropdownOpen, setDropdownOpen] = useState(false)
   const containerRef = useRef(null)
   const inputRef = useRef(null)
   const listboxId = useId()
   const location = useLocation()
   const navigate = useNavigate()
+  const combinedResults = [
+    ...members.map((item) => ({ kind: 'member', item })),
+    ...posts.map((item) => ({ kind: 'post', item })),
+  ]
 
   useEffect(() => {
     function handlePointerDown(event) {
@@ -134,20 +179,22 @@ function MemberSearchBox({
     return () => document.removeEventListener('pointerdown', handlePointerDown)
   }, [])
 
-  function selectMember(member) {
+  function selectOption(option) {
     setDropdownOpen(false)
-    if (user) {
-      navigate(`/profile/${member.id}`)
+    if (option.kind === 'post') {
+      navigate(`/dashboard?postId=${option.item.id}`)
+    } else if (user) {
+      navigate(`/profile/${option.item.id}`)
     } else {
-      navigate(`/alumni?search=${encodeURIComponent(member.name)}`)
+      navigate(`/alumni?search=${encodeURIComponent(option.item.name)}`)
     }
     onNavigate?.()
   }
 
   function handleSearchSubmit(event) {
     event.preventDefault()
-    if (activeIndex >= 0 && results[activeIndex]) {
-      selectMember(results[activeIndex])
+    if (activeIndex >= 0 && combinedResults[activeIndex]) {
+      selectOption(combinedResults[activeIndex])
       return
     }
     const trimmed = searchQuery.trim()
@@ -163,13 +210,13 @@ function MemberSearchBox({
       return
     }
     if (event.key === 'ArrowDown') {
-      if (!results.length) return
+      if (!combinedResults.length) return
       event.preventDefault()
-      setActiveIndex((idx) => (idx + 1) % results.length)
+      setActiveIndex((idx) => (idx + 1) % combinedResults.length)
     } else if (event.key === 'ArrowUp') {
-      if (!results.length) return
+      if (!combinedResults.length) return
       event.preventDefault()
-      setActiveIndex((idx) => (idx <= 0 ? results.length - 1 : idx - 1))
+      setActiveIndex((idx) => (idx <= 0 ? combinedResults.length - 1 : idx - 1))
     } else if (event.key === 'Escape') {
       setDropdownOpen(false)
       setActiveIndex(-1)
@@ -190,8 +237,8 @@ function MemberSearchBox({
           aria-controls={listboxId}
           aria-autocomplete="list"
           aria-activedescendant={activeIndex >= 0 ? `${listboxId}-opt-${activeIndex}` : undefined}
-          aria-label="Search students, alumni, and staff"
-          placeholder="Search members, dept, batch..."
+          aria-label="Search members, departments, working fields, companies, or skills"
+          placeholder="Search name, dept, field, company, skills..."
           value={searchQuery}
           onFocus={() => setDropdownOpen(true)}
           onKeyDown={handleKeyDown}
@@ -218,15 +265,15 @@ function MemberSearchBox({
       </form>
 
       {showDropdown && (
-        <div className="nav-search-dropdown" id={listboxId} role="listbox" aria-label="Matching members">
+        <div className="nav-search-dropdown" id={listboxId} role="listbox" aria-label="Matching members and posts">
           {searching ? (
             <div className="nav-search-status" role="status">
               <span className="button-spinner" aria-hidden="true" />
-              <span>Searching community members…</span>
+              <span>Searching community…</span>
             </div>
-          ) : results.length === 0 ? (
+          ) : combinedResults.length === 0 ? (
             <div className="nav-search-empty">
-              <p>No members found for &ldquo;{searchQuery.trim()}&rdquo;</p>
+              <p>No matches found for &ldquo;{searchQuery.trim()}&rdquo;</p>
               <button type="button" className="nav-search-fallback" onClick={handleSearchSubmit}>
                 Search directory for &ldquo;{searchQuery.trim()}&rdquo; →
               </button>
@@ -234,27 +281,63 @@ function MemberSearchBox({
           ) : (
             <>
               <div className="nav-search-dropdown__list">
-                {results.map((member, index) => (
-                  <button
-                    key={member.id}
-                    id={`${listboxId}-opt-${index}`}
-                    type="button"
-                    role="option"
-                    aria-selected={index === activeIndex}
-                    className={`nav-search-item${index === activeIndex ? ' nav-search-item--active' : ''}`}
-                    onMouseDown={(event) => event.preventDefault()}
-                    onClick={() => selectMember(member)}
-                  >
-                    <Avatar name={member.name} src={member.profileImageUrl} size="small" />
-                    <span className="nav-search-item__info">
-                      <span className="nav-search-item__head">
-                        <strong>{member.name}</strong>
-                        <RoleBadge role={member.role} />
-                      </span>
-                      <small>{formatMemberSubline(member)}</small>
-                    </span>
-                  </button>
-                ))}
+                {members.length > 0 && (
+                  <>
+                    <div className="nav-search-section-label">Members</div>
+                    {members.map((member, index) => (
+                      <button
+                        key={member.id}
+                        id={`${listboxId}-opt-${index}`}
+                        type="button"
+                        role="option"
+                        aria-selected={index === activeIndex}
+                        className={`nav-search-item${index === activeIndex ? ' nav-search-item--active' : ''}`}
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={() => selectOption({ kind: 'member', item: member })}
+                      >
+                        <Avatar name={member.name} src={member.profileImageUrl} size="small" />
+                        <span className="nav-search-item__info">
+                          <span className="nav-search-item__head">
+                            <strong>{member.name}</strong>
+                            <RoleBadge role={member.role} />
+                          </span>
+                          <small>{formatMemberSubline(member)}</small>
+                        </span>
+                      </button>
+                    ))}
+                  </>
+                )}
+                {posts.length > 0 && (
+                  <>
+                    <div className="nav-search-section-label">Posts</div>
+                    {posts.map((post, pIndex) => {
+                      const flatIndex = members.length + pIndex
+                      const { title, meta } = formatPostSnippet(post)
+                      return (
+                        <button
+                          key={post.id}
+                          id={`${listboxId}-opt-${flatIndex}`}
+                          type="button"
+                          role="option"
+                          aria-selected={flatIndex === activeIndex}
+                          className={`nav-search-item${flatIndex === activeIndex ? ' nav-search-item--active' : ''}`}
+                          onMouseDown={(event) => event.preventDefault()}
+                          onClick={() => selectOption({ kind: 'post', item: post })}
+                        >
+                          <span className="nav-search-post-icon" aria-hidden="true">
+                            <Newspaper size={16} />
+                          </span>
+                          <span className="nav-search-item__info">
+                            <span className="nav-search-item__head">
+                              <strong>{title}</strong>
+                            </span>
+                            <small>{meta}</small>
+                          </span>
+                        </button>
+                      )
+                    })}
+                  </>
+                )}
               </div>
               <button
                 type="button"
@@ -262,7 +345,7 @@ function MemberSearchBox({
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={handleSearchSubmit}
               >
-                See all results in directory →
+                See all search results →
               </button>
             </>
           )}
@@ -273,7 +356,7 @@ function MemberSearchBox({
 }
 
 function MobileSearchOverlay({ open, onClose, user, initialQuery }) {
-  const { searchQuery, updateQuery, results, searching } = useMemberSearch(user, initialQuery)
+  const { searchQuery, updateQuery, members, posts, searching } = useGlobalSearch(user, initialQuery)
   const inputRef = useRef(null)
   const navigate = useNavigate()
   const location = useLocation()
@@ -306,6 +389,11 @@ function MobileSearchOverlay({ open, onClose, user, initialQuery }) {
     }
   }
 
+  function openPost(post) {
+    onClose()
+    navigate(`/dashboard?postId=${post.id}`)
+  }
+
   function submitSearch(event) {
     event.preventDefault()
     const trimmed = searchQuery.trim()
@@ -325,8 +413,8 @@ function MobileSearchOverlay({ open, onClose, user, initialQuery }) {
           <input
             ref={inputRef}
             type="search"
-            aria-label="Search students, alumni, and staff"
-            placeholder="Search students, alumni, staff..."
+            aria-label="Search members, departments, fields, companies, or skills"
+            placeholder="Search name, dept, field, company, skills..."
             value={searchQuery}
             onChange={(event) => updateQuery(event.target.value)}
           />
@@ -350,41 +438,72 @@ function MobileSearchOverlay({ open, onClose, user, initialQuery }) {
         {!searchQuery.trim() ? (
           <div className="mobile-search-overlay__hint">
             <Search size={24} aria-hidden="true" />
-            <strong>Find people in your college network</strong>
-            <p>Search by name, department, graduation batch, or company — minor spelling typos are handled automatically.</p>
+            <strong>Discover alumni, members & posts</strong>
+            <p>Try searching by name, department (CSE, AI & DS), working field (Data Science), company (Zoho), or skills.</p>
           </div>
         ) : searching ? (
           <div className="nav-search-status" role="status">
             <span className="button-spinner" aria-hidden="true" />
-            <span>Searching community members…</span>
+            <span>Searching community…</span>
           </div>
-        ) : results.length === 0 ? (
+        ) : members.length === 0 && posts.length === 0 ? (
           <div className="mobile-search-overlay__hint">
-            <strong>No members found for &ldquo;{searchQuery.trim()}&rdquo;</strong>
-            <p>Try a partial name, department, or graduation year.</p>
+            <strong>No results found for &ldquo;{searchQuery.trim()}&rdquo;</strong>
+            <p>Try a partial name, department, working field, job title, or skill.</p>
             <button type="button" className="button button--secondary button--small" onClick={submitSearch}>
               Search directory →
             </button>
           </div>
         ) : (
           <div className="mobile-search-overlay__results">
-            {results.map((member) => (
-              <button
-                key={member.id}
-                type="button"
-                className="mobile-search-overlay__item"
-                onClick={() => openMember(member)}
-              >
-                <Avatar name={member.name} src={member.profileImageUrl} size="medium" />
-                <span className="nav-search-item__info">
-                  <span className="nav-search-item__head">
-                    <strong>{member.name}</strong>
-                    <RoleBadge role={member.role} />
-                  </span>
-                  <small>{formatMemberSubline(member)}</small>
-                </span>
-              </button>
-            ))}
+            {members.length > 0 && (
+              <>
+                <div className="nav-search-section-label">Members</div>
+                {members.map((member) => (
+                  <button
+                    key={member.id}
+                    type="button"
+                    className="mobile-search-overlay__item"
+                    onClick={() => openMember(member)}
+                  >
+                    <Avatar name={member.name} src={member.profileImageUrl} size="medium" />
+                    <span className="nav-search-item__info">
+                      <span className="nav-search-item__head">
+                        <strong>{member.name}</strong>
+                        <RoleBadge role={member.role} />
+                      </span>
+                      <small>{formatMemberSubline(member)}</small>
+                    </span>
+                  </button>
+                ))}
+              </>
+            )}
+            {posts.length > 0 && (
+              <>
+                <div className="nav-search-section-label">Accessible Posts</div>
+                {posts.map((post) => {
+                  const { title, meta } = formatPostSnippet(post)
+                  return (
+                    <button
+                      key={post.id}
+                      type="button"
+                      className="mobile-search-overlay__item"
+                      onClick={() => openPost(post)}
+                    >
+                      <span className="nav-search-post-icon" aria-hidden="true">
+                        <Newspaper size={18} />
+                      </span>
+                      <span className="nav-search-item__info">
+                        <span className="nav-search-item__head">
+                          <strong>{title}</strong>
+                        </span>
+                        <small>{meta}</small>
+                      </span>
+                    </button>
+                  )
+                })}
+              </>
+            )}
             <button type="button" className="nav-search-footer" onClick={submitSearch}>
               View all directory results →
             </button>

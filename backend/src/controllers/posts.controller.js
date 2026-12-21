@@ -3,13 +3,34 @@ import { prisma } from '../config/database.js'
 import { mediaLimits } from '../config/mediaLimits.js'
 import { cleanupCloudinaryAssetsSafely, serializePostMedia } from '../services/media.service.js'
 import { AppError } from '../utils/AppError.js'
+import {
+  buildUserFilterWhere,
+  CURATED_CUSTOM_CATEGORIES,
+  normalizeCustomCategoryName,
+  parseListQueryParam,
+} from '../utils/filterHelpers.js'
+import { rankPostsByQuery } from '../utils/fuzzySearch.js'
 import { buildPostVisibilityWhere, canUserViewPost, normalizeAudienceRoles } from '../utils/postVisibility.js'
 
 const validPostCategories = new Set(Object.values(PostCategory))
 const REACTION_ORDER = Object.values(ReactionType)
 
-const postInclude = {
-  author: { select: { id: true, name: true, role: true, headline: true, department: true, graduationYear: true, profileImageUrl: true, alumniVerified: true } },
+export const postInclude = {
+  author: {
+    select: {
+      id: true,
+      name: true,
+      role: true,
+      headline: true,
+      department: true,
+      workingField: true,
+      company: true,
+      jobTitle: true,
+      graduationYear: true,
+      profileImageUrl: true,
+      alumniVerified: true,
+    },
+  },
   linkedEvent: {
     select: {
       id: true,
@@ -81,16 +102,73 @@ function buildReactionStats(likes = [], viewerId) {
   }
 }
 
-function serializePost(post, viewerId) {
+export function serializePost(post, viewerId) {
   const reactionStats = buildReactionStats(post.likes, viewerId)
   return {
     ...post,
+    category: post.category === 'NORMAL' ? 'OTHERS' : post.category,
     media: (post.media || []).map(serializePostMedia),
     ...reactionStats,
     savedByMe: Array.isArray(post.savedBy) ? post.savedBy.length > 0 : false,
     likes: undefined,
     savedBy: undefined,
   }
+}
+
+async function resolveCanonicalCustomCategory(rawCustomCategory) {
+  const { label, key } = normalizeCustomCategoryName(rawCustomCategory)
+  if (!key) return { customCategory: null, customCategoryKey: null }
+  const existing = await prisma.post.findFirst({
+    where: {
+      customCategoryKey: key,
+      customCategory: { not: null },
+      isModerated: false,
+    },
+    select: { customCategory: true },
+    orderBy: { createdAt: 'asc' },
+  })
+  return {
+    customCategory: existing?.customCategory || label,
+    customCategoryKey: key,
+  }
+}
+
+export async function listCustomCategories(req, res) {
+  const rows = await prisma.post.findMany({
+    where: {
+      category: { in: ['OTHERS', 'NORMAL'] },
+      customCategory: { not: null },
+      customCategoryKey: { not: null },
+      isModerated: false,
+      ...buildPostVisibilityWhere(req.user),
+    },
+    select: {
+      customCategory: true,
+      customCategoryKey: true,
+    },
+    orderBy: { createdAt: 'desc' },
+    take: 500,
+  })
+
+  const usedMap = new Map()
+  for (const row of rows) {
+    if (row.customCategoryKey && row.customCategory && !usedMap.has(row.customCategoryKey)) {
+      usedMap.set(row.customCategoryKey, row.customCategory)
+    }
+  }
+
+  const allMap = new Map(usedMap)
+  for (const suggestion of CURATED_CUSTOM_CATEGORIES) {
+    const key = suggestion.toLowerCase()
+    if (!allMap.has(key)) allMap.set(key, suggestion)
+  }
+
+  res.json({
+    data: {
+      used: [...usedMap.values()],
+      suggestions: [...allMap.values()],
+    },
+  })
 }
 
 export async function getPostById(req, res) {
@@ -123,11 +201,47 @@ export async function listPosts(req, res) {
   if (category !== undefined && !validPostCategories.has(category)) {
     throw new AppError('Invalid post category', 400)
   }
+
+  const rawCustomCategory = typeof req.query.customCategory === 'string' ? req.query.customCategory.trim() : ''
+  const customKey = rawCustomCategory ? normalizeCustomCategoryName(rawCustomCategory).key : ''
+  const departments = parseListQueryParam(req.query.departments)
+  const workingFields = parseListQueryParam(req.query.workingFields)
+  const search = typeof req.query.search === 'string' ? req.query.search.trim().slice(0, 80) : ''
+  const authorFilter = buildUserFilterWhere(departments, workingFields)
+
+  const categoryClause =
+    category === 'OTHERS' || category === 'NORMAL'
+      ? { category: { in: ['OTHERS', 'NORMAL'] } }
+      : category
+        ? { category }
+        : {}
+
   const where = {
-    ...(category ? { category } : {}),
+    ...categoryClause,
+    ...(customKey ? { customCategoryKey: customKey } : {}),
     isModerated: false,
     ...buildPostVisibilityWhere(req.user),
+    ...(departments.length > 0 || workingFields.length > 0
+      ? { author: { accountStatus: 'ACTIVE', ...authorFilter } }
+      : {}),
   }
+
+  if (search) {
+    const candidates = await prisma.post.findMany({
+      where,
+      include: { ...postInclude, savedBy: { where: { userId: req.user.sub }, select: { id: true } } },
+      orderBy: { createdAt: 'desc' },
+      take: 300,
+    })
+    const ranked = rankPostsByQuery(candidates, search)
+    const total = ranked.length
+    const paged = ranked.slice((page - 1) * limit, page * limit)
+    return res.json({
+      data: paged.map((post) => serializePost(post, req.user.sub)),
+      pagination: { page, limit, total, pages: Math.ceil(total / limit) },
+    })
+  }
+
   const [items, total] = await Promise.all([
     prisma.post.findMany({ where, include: { ...postInclude, savedBy: { where: { userId: req.user.sub }, select: { id: true } } }, orderBy: { createdAt: 'desc' }, skip: (page - 1) * limit, take: limit }),
     prisma.post.count({ where }),
@@ -143,11 +257,21 @@ export async function createPost(req, res) {
     throw new AppError('Only active alumni and staff accounts can publish community posts', 403)
   }
 
-  const { category, title, body, visibleToRoles, mediaIds = [], clientMutationId, eventDetails, jobDetails } = req.validated.body
+  const { category: requestedCategory, customCategory: rawCustomCategory, title, body, visibleToRoles, mediaIds = [], clientMutationId, eventDetails, jobDetails } = req.validated.body
+  const category = requestedCategory === 'NORMAL' ? 'OTHERS' : requestedCategory
   const audienceRoles = normalizeAudienceRoles(visibleToRoles)
   const uniqueMediaIds = [...new Set(mediaIds)]
   if (uniqueMediaIds.length !== mediaIds.length) {
     throw new AppError('Duplicate media attachments are not allowed', 400)
+  }
+
+  const { customCategory, customCategoryKey } =
+    category === 'OTHERS' && rawCustomCategory
+      ? await resolveCanonicalCustomCategory(rawCustomCategory)
+      : { customCategory: null, customCategoryKey: null }
+
+  if (requestedCategory === 'OTHERS' && !customCategoryKey) {
+    throw new AppError('Provide a valid category name for Others posts', 400)
   }
 
   if (clientMutationId) {
@@ -238,6 +362,8 @@ export async function createPost(req, res) {
       data: {
         authorId: req.user.sub,
         category,
+        customCategory,
+        customCategoryKey,
         title: resolvedTitle,
         body: body || '',
         visibleToRoles: audienceRoles,
@@ -286,7 +412,7 @@ export async function updatePost(req, res) {
     prisma.user.findUnique({ where: { id: req.user.sub }, select: { role: true, accountStatus: true } }),
     prisma.post.findUnique({
       where: { id: req.params.postId },
-      select: { id: true, authorId: true, isModerated: true, linkedEventId: true, linkedJobId: true, body: true },
+      select: { id: true, authorId: true, category: true, isModerated: true, linkedEventId: true, linkedJobId: true, body: true },
     }),
   ])
   if (!user) throw new AppError('Authentication required', 401)
@@ -297,13 +423,31 @@ export async function updatePost(req, res) {
     throw new AppError('Only active alumni and staff accounts can edit posts', 403)
   }
 
-  const { title, body, visibleToRoles, eventDetails, jobDetails } = req.validated.body
+  const { title, body, customCategory: rawCustomCategory, visibleToRoles, eventDetails, jobDetails } = req.validated.body
+  let resolvedCustomCategory
+  if (rawCustomCategory !== undefined) {
+    if (!['OTHERS', 'NORMAL'].includes(post.category)) {
+      throw new AppError('Custom category names apply only to Others posts', 400)
+    }
+    if (rawCustomCategory === null || String(rawCustomCategory).trim().length < 2) {
+      throw new AppError('Provide a category name of at least 2 characters', 400)
+    }
+    resolvedCustomCategory = await resolveCanonicalCustomCategory(rawCustomCategory)
+  }
+
   const updated = await prisma.$transaction(async (tx) => {
     const nextPost = await tx.post.update({
       where: { id: post.id },
       data: {
         ...(title !== undefined ? { title } : {}),
         ...(body !== undefined ? { body } : {}),
+        ...(resolvedCustomCategory
+          ? {
+              category: 'OTHERS',
+              customCategory: resolvedCustomCategory.customCategory,
+              customCategoryKey: resolvedCustomCategory.customCategoryKey,
+            }
+          : {}),
         ...(visibleToRoles !== undefined ? { visibleToRoles: normalizeAudienceRoles(visibleToRoles) } : {}),
       },
       include: { ...postInclude, savedBy: { where: { userId: req.user.sub }, select: { id: true } } },

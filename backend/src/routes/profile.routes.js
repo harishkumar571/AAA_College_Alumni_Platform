@@ -15,6 +15,8 @@ const profileSchema = z.object({ body: z.object({
   headline: z.string().trim().max(180).nullable().optional(),
   bio: z.string().trim().max(3000).nullable().optional(),
   department: z.string().trim().max(120).nullable().optional(),
+  workingField: z.string().trim().max(120).nullable().optional(),
+  skills: z.array(z.string().trim().min(1).max(60)).max(25).optional(),
   graduationYear: z.number().int().min(1950).max(new Date().getFullYear() + 8).nullable().optional(),
   location: z.string().trim().max(120).nullable().optional(),
   company: z.string().trim().max(120).nullable().optional(),

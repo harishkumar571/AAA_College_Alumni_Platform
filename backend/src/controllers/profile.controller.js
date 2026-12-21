@@ -15,6 +15,8 @@ const profileSelect = {
   headline: true,
   bio: true,
   department: true,
+  workingField: true,
+  skills: true,
   graduationYear: true,
   location: true,
   company: true,

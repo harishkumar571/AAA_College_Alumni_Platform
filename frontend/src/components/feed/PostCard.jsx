@@ -27,6 +27,7 @@ import Badge from '../ui/Badge.jsx'
 import Button from '../ui/Button.jsx'
 import RoleBadge from '../ui/RoleBadge.jsx'
 import MobileCommentsSheet from './MobileCommentsSheet.jsx'
+import CustomCategoryInput from './CustomCategoryInput.jsx'
 import PostAudienceSelector from './PostAudienceSelector.jsx'
 import { PostReactionControl, ReactionBadgeStack } from './PostReactions.jsx'
 import { DEFAULT_AUDIENCE_ROLES, getPostAudienceMeta } from './audienceUtils.js'
@@ -37,7 +38,8 @@ import api from '../../services/api.js'
 const URL_PATTERN = /(https?:\/\/[^\s<>"']+)/g
 
 const CATEGORY_META = {
-  NORMAL: { label: 'Community', tone: 'neutral' },
+  OTHERS: { label: 'Others', tone: 'neutral' },
+  NORMAL: { label: 'Others', tone: 'neutral' },
   JOB: { label: 'Job', tone: 'green' },
   INTERNSHIP: { label: 'Internship', tone: 'amber' },
   EVENT: { label: 'Event', tone: 'blue' },
@@ -117,6 +119,7 @@ function PostCard({ post, currentUser, onChange }) {
   const [editing, setEditing] = useState(false)
   const [editTitle, setEditTitle] = useState(post.title || '')
   const [editBody, setEditBody] = useState(post.body || '')
+  const [editCustomCategory, setEditCustomCategory] = useState(post.customCategory || '')
   const [editAudience, setEditAudience] = useState(() =>
     Array.isArray(post.visibleToRoles) && post.visibleToRoles.length > 0
       ? post.visibleToRoles
@@ -173,7 +176,10 @@ function PostCard({ post, currentUser, onChange }) {
   const profileSub = [roleLabel, post.author.headline || post.author.department, publishedAt]
     .filter(Boolean)
     .join(' · ')
-  const categoryInfo = CATEGORY_META[post.category] || { label: post.category, tone: 'neutral' }
+  const isOthersPost = post.category === 'OTHERS' || post.category === 'NORMAL'
+  const categoryInfo = isOthersPost && post.customCategory
+    ? { label: post.customCategory, tone: 'blue' }
+    : CATEGORY_META[post.category] || { label: post.category, tone: 'neutral' }
   const audienceMeta = getPostAudienceMeta(post.visibleToRoles)
   const AudienceIcon = audienceMeta.isAll ? Globe : Lock
 
@@ -239,6 +245,10 @@ function PostCard({ post, currentUser, onChange }) {
   async function savePostEdit(event) {
     event.preventDefault()
     if (!editBody.trim() || editAudience.length === 0 || savingEdit) return
+    if (isOthersPost && editCustomCategory.trim().length < 2) {
+      toast.error('Please enter a category name (at least 2 characters).')
+      return
+    }
     setSavingEdit(true)
     try {
       await api.get('/auth/csrf')
@@ -246,6 +256,7 @@ function PostCard({ post, currentUser, onChange }) {
         title: editTitle.trim() ? editTitle.trim() : null,
         body: editBody.trim(),
         visibleToRoles: editAudience,
+        ...(isOthersPost ? { customCategory: editCustomCategory.trim() } : {}),
       })
       setEditing(false)
       setMenuOpen(false)
@@ -395,6 +406,7 @@ function PostCard({ post, currentUser, onChange }) {
                     onClick={() => {
                       setEditTitle(post.title || '')
                       setEditBody(post.body || '')
+                      setEditCustomCategory(post.customCategory || '')
                       setEditAudience(
                         Array.isArray(post.visibleToRoles) && post.visibleToRoles.length > 0
                           ? post.visibleToRoles
@@ -432,6 +444,13 @@ function PostCard({ post, currentUser, onChange }) {
             value={editTitle}
             onChange={(event) => setEditTitle(event.target.value)}
           />
+          {isOthersPost && (
+            <CustomCategoryInput
+              value={editCustomCategory}
+              onChange={setEditCustomCategory}
+              disabled={savingEdit}
+            />
+          )}
           <textarea
             aria-label="Post text"
             rows={4}
@@ -447,7 +466,11 @@ function PostCard({ post, currentUser, onChange }) {
           />
           <div className="post-edit-form__actions">
             <Button type="button" variant="secondary" size="small" onClick={() => setEditing(false)}>Cancel</Button>
-            <Button type="submit" size="small" disabled={savingEdit || !editBody.trim() || editAudience.length === 0}>
+            <Button
+              type="submit"
+              size="small"
+              disabled={savingEdit || !editBody.trim() || editAudience.length === 0 || (isOthersPost && editCustomCategory.trim().length < 2)}
+            >
               {savingEdit ? 'Saving…' : 'Save changes'}
             </Button>
           </div>

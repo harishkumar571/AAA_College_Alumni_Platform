@@ -44,6 +44,7 @@ enum ReportStatus {
 
 enum PostCategory {
   NORMAL
+  OTHERS
   JOB
   INTERNSHIP
   HACKATHON
@@ -116,6 +117,8 @@ model User {
   headline                   String?
   bio                        String?
   department                 String?
+  workingField               String?
+  skills                     String[]            @default([])
   graduationYear             Int?
   location                   String?
   company                    String?
@@ -161,13 +164,16 @@ model User {
   @@index([role, alumniVerified, graduationYear])
   @@index([accountStatus, role, createdAt])
   @@index([department, graduationYear])
+  @@index([workingField])
   @@index([company])
 }
 
 model Post {
   id               String       @id @default(uuid()) @db.Uuid
   authorId         String       @db.Uuid
-  category         PostCategory @default(NORMAL)
+  category         PostCategory @default(OTHERS)
+  customCategory   String?
+  customCategoryKey String?
   title            String?
   body             String
   visibleToRoles   UserRole[]   @default([STUDENT, ALUMNI, STAFF])
@@ -191,6 +197,8 @@ model Post {
   @@unique([authorId, clientMutationId])
   @@index([authorId, createdAt])
   @@index([category, createdAt])
+  @@index([customCategoryKey])
+  @@index([category, customCategoryKey, createdAt])
 }
 
 model Comment {

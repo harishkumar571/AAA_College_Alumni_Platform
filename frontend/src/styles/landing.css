@@ -29,6 +29,8 @@
 .nav-search__clear:hover { color: var(--ink); background: var(--surface-soft); }
 .nav-search-dropdown { position: absolute; top: calc(100% + 6px); left: 0; z-index: 45; width: min(390px, calc(100vw - 24px)); overflow: hidden; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); box-shadow: var(--shadow-menu); animation: page-enter 140ms ease-out; }
 .nav-search-dropdown__list { display: grid; max-height: 360px; overflow-y: auto; }
+.nav-search-section-label { padding: 7px 12px 4px; font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-muted); background: var(--surface-soft); border-bottom: 1px solid var(--line-subtle); }
+.nav-search-post-icon { display: grid; width: 32px; height: 32px; flex: none; place-items: center; border-radius: 8px; color: var(--action); background: var(--blue-soft); }
 .nav-search-item { display: flex; width: 100%; align-items: center; gap: 10px; padding: 10px 12px; border: 0; border-bottom: 1px solid var(--line-subtle); color: var(--ink); background: transparent; cursor: pointer; text-align: left; transition: background-color var(--motion-fast); }
 .nav-search-item:hover, .nav-search-item--active { background: var(--blue-soft); }
 .nav-search-item__info { min-width: 0; flex: 1; display: grid; gap: 2px; }
