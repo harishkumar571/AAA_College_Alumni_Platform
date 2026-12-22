@@ -6,7 +6,6 @@ import ForgotPasswordPage from '../pages/ForgotPasswordPage.jsx'
 import ProfilePage from '../pages/ProfilePage.jsx'
 import SavedPostsPage from '../pages/SavedPostsPage.jsx'
 import MessagesPage from '../pages/MessagesPage.jsx'
-import MentorshipPage from '../pages/MentorshipPage.jsx'
 import AdminPage from '../pages/AdminPage.jsx'
 import NotificationsPage from '../pages/NotificationsPage.jsx'
 import HomePage from '../pages/HomePage.jsx'
@@ -44,7 +43,6 @@ function AppRoutes() {
         <Route path="profile/:userId" element={<RequireAuth><ProfilePage /></RequireAuth>} />
         <Route path="saved" element={<RequireAuth><SavedPostsPage /></RequireAuth>} />
         <Route path="messages" element={<RequireAuth><MessagesPage /></RequireAuth>} />
-        <Route path="mentorship" element={<RequireAuth><MentorshipPage /></RequireAuth>} />
         <Route path="admin" element={<RequireAuth><AdminPage /></RequireAuth>} />
         <Route path="notifications" element={<RequireAuth><NotificationsPage /></RequireAuth>} />
         <Route path="*" element={<HomePage />} />

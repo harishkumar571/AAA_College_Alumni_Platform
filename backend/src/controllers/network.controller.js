@@ -282,39 +282,6 @@ export async function respondToConnection(req, res) {
   res.json({ data: updated })
 }
 
-export async function listMentors(req, res) {
-  const search = typeof req.query.search === 'string' ? req.query.search.trim().slice(0, 80) : ''
-  const users = await prisma.user.findMany({ where: { role: 'ALUMNI', accountStatus: 'ACTIVE', ...(search ? { OR: [{ name: { contains: search, mode: 'insensitive' } }, { headline: { contains: search, mode: 'insensitive' } }, { company: { contains: search, mode: 'insensitive' } }] } : {}) }, select: { id: true, name: true, role: true, alumniVerified: true, headline: true, department: true, graduationYear: true, company: true, jobTitle: true, profileImageUrl: true }, orderBy: [{ graduationYear: 'desc' }, { name: 'asc' }], take: 40 })
-  res.json({ data: users })
-}
-
-export async function requestMentorship(req, res) {
-  const mentorId = req.params.userId
-  if (mentorId === req.user.sub) throw new AppError('You cannot request mentorship from yourself', 400)
-  const mentor = await prisma.user.findUnique({ where: { id: mentorId }, select: { id: true, role: true, accountStatus: true } })
-  if (!mentor || mentor.accountStatus !== 'ACTIVE' || mentor.role !== 'ALUMNI') throw new AppError('Alumni mentor not found', 404)
-  const existing = await prisma.mentorshipRequest.findUnique({ where: { menteeId_mentorId: { menteeId: req.user.sub, mentorId } } })
-  if (existing && ['PENDING', 'ACCEPTED'].includes(existing.status)) throw new AppError('A mentorship request already exists', 409)
-  const request = existing
-    ? await prisma.mentorshipRequest.update({ where: { id: existing.id }, data: { message: req.validated.body.message, status: 'PENDING' } })
-    : await prisma.mentorshipRequest.create({ data: { menteeId: req.user.sub, mentorId, message: req.validated.body.message } })
-  await prisma.notification.create({ data: { recipientId: mentorId, actorId: req.user.sub, type: 'MENTORSHIP_UPDATE', message: 'sent you a mentorship request' } })
-  res.status(201).json({ data: request })
-}
-
-export async function listMentorshipRequests(req, res) {
-  const rows = await prisma.mentorshipRequest.findMany({ where: { OR: [{ menteeId: req.user.sub }, { mentorId: req.user.sub }] }, include: { mentee: { select: { id: true, name: true, role: true, profileImageUrl: true } }, mentor: { select: { id: true, name: true, role: true, headline: true, profileImageUrl: true } } }, orderBy: { createdAt: 'desc' }, take: 100 })
-  res.json({ data: rows })
-}
-
-export async function respondToMentorship(req, res) {
-  const request = await prisma.mentorshipRequest.findUnique({ where: { id: req.params.requestId } })
-  if (!request || request.mentorId !== req.user.sub || request.status !== 'PENDING') throw new AppError('Pending mentorship request not found', 404)
-  const updated = await prisma.mentorshipRequest.update({ where: { id: request.id }, data: { status: req.validated.body.status } })
-  await prisma.notification.create({ data: { recipientId: request.menteeId, actorId: req.user.sub, type: 'MENTORSHIP_UPDATE', message: `${req.validated.body.status.toLowerCase()} your mentorship request` } })
-  res.json({ data: updated })
-}
-
 const sharedPostSelect = {
   id: true,
   authorId: true,

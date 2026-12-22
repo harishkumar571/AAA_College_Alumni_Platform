@@ -350,7 +350,7 @@ function MessagesPage() {
                     <form onSubmit={sendConnectionConsent} className="message-consent-form">
                       <input
                         aria-label="Introduction note"
-                        placeholder="Optional short note (e.g. greeting or mentorship topic)"
+                        placeholder="Optional short note (e.g. greeting or introduction)"
                         maxLength={500}
                         value={requestNote}
                         onChange={(event) => setRequestNote(event.target.value)}

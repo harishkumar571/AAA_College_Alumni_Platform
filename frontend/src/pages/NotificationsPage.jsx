@@ -13,7 +13,6 @@ import api from '../services/api.js'
 const routeFor = (item) => {
   if (item.type === 'MESSAGE') return '/messages'
   if (item.type === 'CONNECTION_REQUEST') return item.actor?.id ? `/profile/${item.actor.id}` : '/dashboard'
-  if (item.type === 'MENTORSHIP_UPDATE') return '/mentorship'
   if (item.type.startsWith('PERMISSION')) return '/admin'
   return '/dashboard'
 }

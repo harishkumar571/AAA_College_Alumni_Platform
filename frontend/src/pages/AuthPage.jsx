@@ -54,7 +54,7 @@ function AuthFrame({ children, mode }) {
               <span><ShieldCheck size={18} /></span>
               <p>
                 <strong>Students, alumni &amp; staff</strong>
-                <small>Built for mentorship, careers and campus life</small>
+                <small>Built for networking, careers and campus life</small>
               </p>
             </div>
           </div>

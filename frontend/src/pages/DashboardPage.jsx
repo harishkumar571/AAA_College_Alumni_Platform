@@ -5,7 +5,6 @@ import {
   CalendarDays,
   FileText,
   GraduationCap,
-  HeartHandshake,
   ImagePlus,
   MessageCircle,
   Plus,
@@ -620,7 +619,6 @@ function DashboardPage() {
             <Link to="/events"><CalendarDays size={16} /> Events</Link>
             <Link to="/jobs"><BriefcaseBusiness size={16} /> Career opportunities</Link>
             <Link to="/saved"><Bookmark size={16} /> Saved posts</Link>
-            <Link to="/mentorship"><HeartHandshake size={16} /> Mentorship</Link>
             <Link to="/messages"><Send size={16} /> Messages</Link>
           </Card>
         </aside>

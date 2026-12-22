@@ -7,7 +7,6 @@ import {
   ChevronDown,
   Clock,
   GraduationCap,
-  HeartHandshake,
   MapPin,
   MessageCircle,
   Save,
@@ -329,17 +328,6 @@ function ProfilePage() {
     }
   }
 
-  async function mentorship() {
-    const message = window.prompt('What would you like guidance with?')
-    if (!message) return
-    try {
-      await api.post(`/network/mentorships/${profile.id}`, { message })
-      toast.success('Mentorship request sent.')
-    } catch (requestError) {
-      toast.error(requestError.response?.data?.error || 'Mentorship request could not be sent.')
-    }
-  }
-
   if (failedUserId === userId && profile?.id !== userId) {
     return (
       <main className="directory-page container">
@@ -475,11 +463,6 @@ function ProfilePage() {
                 <Button variant="secondary" onClick={() => navigate(`/messages?userId=${profile.id}`)}>
                   <MessageCircle size={15} /> {canMessage ? 'Message' : 'Message request'}
                 </Button>
-                {profile.role === 'ALUMNI' && (
-                  <Button variant="secondary" onClick={mentorship}>
-                    <HeartHandshake size={15} /> Ask to mentor
-                  </Button>
-                )}
               </>
             )}
           </div>
