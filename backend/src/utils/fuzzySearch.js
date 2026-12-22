@@ -208,6 +208,12 @@ export function scorePostMatch(post, rawQuery) {
 
   const fields = [
     { value: post.title, weight: 1.0 },
+    { value: post.linkedJob?.title, weight: 0.96 },
+    { value: post.linkedJob?.company, weight: 0.9 },
+    { value: post.linkedJob?.location, weight: 0.78 },
+    { value: post.linkedJob?.employmentType, weight: 0.74 },
+    { value: post.linkedEvent?.title, weight: 0.96 },
+    { value: post.linkedEvent?.location, weight: 0.78 },
     { value: post.customCategory, weight: 0.92 },
     { value: post.body, weight: 0.72 },
     { value: post.author?.name, weight: 0.7 },

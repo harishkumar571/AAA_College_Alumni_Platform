@@ -28,8 +28,8 @@ function usePublicData(endpoint, refreshKey = '') {
     const controller = new AbortController()
     const isStats = endpoint === 'stats'
     api.get(`/public/${endpoint}`, {
-      params: isStats ? { _t: Date.now() } : { limit: 3 },
-      headers: isStats ? { 'Cache-Control': 'no-cache', Pragma: 'no-cache' } : undefined,
+      params: isStats ? { _t: Date.now() } : { limit: 3, _t: Date.now() },
+      headers: { 'Cache-Control': 'no-cache', Pragma: 'no-cache' },
       signal: controller.signal,
     }).then(({ data }) => {
       if (active) setState({ status: 'ready', data: data.data })
@@ -146,7 +146,14 @@ function Listings({ kind, title }) {
       {state.status !== 'ready' ? <DataFeedback state={state} subject={title.toLowerCase()} /> :
         state.data.length ? <ul>{state.data.map((item) => <li key={item.id}>
           <h3>{item.title}</h3>
-          <p>{[jobs ? item.company : new Date(item.startsAt).toLocaleDateString(undefined, { dateStyle: 'medium' }), item.location].filter(Boolean).join(' · ')}</p>
+          <p>{[
+            jobs
+              ? item.company
+              : item.startsAt
+                ? new Date(item.startsAt).toLocaleDateString(undefined, { dateStyle: 'medium' })
+                : 'Community event',
+            item.location,
+          ].filter(Boolean).join(' · ')}</p>
         </li>)}</ul> : <p>{jobs ? 'There are no open jobs or internships at the moment.' : 'There are no upcoming events listed yet.'}</p>}
       <Link className="editorial-link" to={`/${kind}`}>View all {kind} <ArrowRight size={16} /></Link>
     </section>

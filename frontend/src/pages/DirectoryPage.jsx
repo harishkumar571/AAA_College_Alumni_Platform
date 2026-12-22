@@ -160,28 +160,6 @@ function JobItem({ item }) {
   )
 }
 
-function LegacyNoticeItem({ post }) {
-  return (
-    <Card className="listing-card">
-      <div className="listing-card__date listing-card__date--job">
-        {post.category === 'EVENT' ? <CalendarDays size={19} /> : <BriefcaseBusiness size={19} />}
-      </div>
-      <div className="listing-card__main">
-        <div className="listing-card__top">
-          <h2>{post.title || `Community ${post.category.toLowerCase()} update`}</h2>
-          <Badge tone="neutral">{post.category}</Badge>
-        </div>
-        <p>{post.body}</p>
-        <small style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
-          <span>Shared in community feed by {post.author?.name || 'Member'}</span>
-          {post.author?.role && <RoleBadge role={post.author.role} />}
-          <span>on {new Date(post.createdAt).toLocaleDateString(undefined, { dateStyle: 'medium' })}</span>
-        </small>
-      </div>
-    </Card>
-  )
-}
-
 function DirectoryPageInner({ kind, initialSearch, initialTab }) {
   const { user: currentUser } = useAuth()
   const page = config[kind] ?? config.alumni
@@ -198,7 +176,6 @@ function DirectoryPageInner({ kind, initialSearch, initialTab }) {
   const [pendingOutbound, setPendingOutbound] = useState([])
   const [removeTarget, setRemoveTarget] = useState(null)
   const [removingConn, setRemovingConn] = useState(false)
-  const [communityNotices, setCommunityNotices] = useState([])
   const [registeredIds, setRegisteredIds] = useState(() => new Set())
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(false)
@@ -243,7 +220,6 @@ function DirectoryPageInner({ kind, initialSearch, initialTab }) {
             setPendingInbound((inboundRes.data?.data ?? []).filter(filterBySearch))
             setPendingOutbound((outboundRes.data?.data ?? []).filter(filterBySearch))
             setMatchingPosts([])
-            setCommunityNotices([])
             setPages(1)
           })
           .catch(() => {
@@ -273,7 +249,7 @@ function DirectoryPageInner({ kind, initialSearch, initialTab }) {
         memberRole !== 'CONNECTIONS' &&
         (Boolean(search.trim()) || Boolean(departmentsParam) || Boolean(workingFieldsParam))
 
-      const requests = [
+  const requests = [
         api.get(endpoint, {
           params: {
             page: pageNumber,
@@ -283,7 +259,11 @@ function DirectoryPageInner({ kind, initialSearch, initialTab }) {
             ...(kind === 'alumni' && departmentsParam ? { departments: departmentsParam } : {}),
             ...(kind === 'alumni' && workingFieldsParam ? { workingFields: workingFieldsParam } : {}),
             ...(kind === 'jobs' ? { type: jobType } : {}),
+            ...(kind === 'jobs' || kind === 'events' ? { _t: Date.now() } : {}),
           },
+          headers: kind === 'jobs' || kind === 'events'
+            ? { 'Cache-Control': 'no-cache', Pragma: 'no-cache' }
+            : undefined,
         }),
       ]
 
@@ -308,7 +288,6 @@ function DirectoryPageInner({ kind, initialSearch, initialTab }) {
           setMatchingPosts(globalRes?.data?.data?.posts ?? [])
           setPendingInbound([])
           setPendingOutbound([])
-          setCommunityNotices(data.communityNotices ?? [])
           setPages(data.pagination?.pages ?? 1)
         })
         .catch(() => {
@@ -316,7 +295,6 @@ function DirectoryPageInner({ kind, initialSearch, initialTab }) {
             setError(true)
             setItems([])
             setMatchingPosts([])
-            setCommunityNotices([])
           }
         })
         .finally(() => { if (active) setLoading(false) })
@@ -386,7 +364,6 @@ function DirectoryPageInner({ kind, initialSearch, initialTab }) {
   const hasContent =
     items.length > 0 ||
     matchingPosts.length > 0 ||
-    communityNotices.length > 0 ||
     pendingInbound.length > 0 ||
     pendingOutbound.length > 0
 
@@ -449,38 +426,38 @@ function DirectoryPageInner({ kind, initialSearch, initialTab }) {
           </div>
         )}
 
-        {(kind === 'alumni' || kind === 'jobs') && (
-          <div className="directory-search-row">
-            <div className="directory-search">
-              <Search size={17} />
-              <Input
-                aria-label={`Search ${page.title.toLowerCase()}`}
-                value={search}
-                onChange={(event) => {
-                  setSearch(event.target.value)
-                  setPageNumber(1)
-                }}
-                placeholder={
-                  kind === 'alumni'
-                    ? 'Search name, dept, working field, job title, company or skills'
-                    : 'Search by role, company or location'
-                }
-              />
-            </div>
-            {kind === 'alumni' && (
-              <button
-                type="button"
-                className={`filter-btn${activeFilterCount > 0 ? ' filter-btn--active' : ''}`}
-                onClick={() => setFilterOpen(true)}
-                aria-label="Open department and working field filters"
-              >
-                <SlidersHorizontal size={16} />
-                <span>Filter</span>
-                {activeFilterCount > 0 && <span className="filter-btn__count">{activeFilterCount}</span>}
-              </button>
-            )}
+        <div className="directory-search-row">
+          <div className="directory-search">
+            <Search size={17} />
+            <Input
+              aria-label={`Search ${page.title.toLowerCase()}`}
+              value={search}
+              onChange={(event) => {
+                setSearch(event.target.value)
+                setPageNumber(1)
+              }}
+              placeholder={
+                kind === 'alumni'
+                  ? 'Search name, dept, working field, job title, company or skills'
+                  : kind === 'events'
+                    ? 'Search events by title, description, location or organizer'
+                    : 'Search by role, company, location or description'
+              }
+            />
           </div>
-        )}
+          {kind === 'alumni' && (
+            <button
+              type="button"
+              className={`filter-btn${activeFilterCount > 0 ? ' filter-btn--active' : ''}`}
+              onClick={() => setFilterOpen(true)}
+              aria-label="Open department and working field filters"
+            >
+              <SlidersHorizontal size={16} />
+              <span>Filter</span>
+              {activeFilterCount > 0 && <span className="filter-btn__count">{activeFilterCount}</span>}
+            </button>
+          )}
+        </div>
 
         {kind === 'alumni' && activeFilterCount > 0 && (
           <ActiveFilterChips
@@ -673,23 +650,56 @@ function DirectoryPageInner({ kind, initialSearch, initialTab }) {
       ) : (
         <>
           {items.length > 0 && (
-            <div className="directory-list">
-              {items.map((item) =>
-                kind === 'alumni'
-                  ? <AlumniItem key={item.id} item={item} currentUser={currentUser} />
-                  : kind === 'events'
-                    ? (
-                      <EventItem
+            kind === 'alumni' ? (
+              <div className="directory-list">
+                {items.map((item) => (
+                  <AlumniItem key={item.id} item={item} currentUser={currentUser} />
+                ))}
+              </div>
+            ) : (
+              <div className="post-list">
+                {items.map((item) => {
+                  if (item.entryType === 'post' && item.post) {
+                    return (
+                      <PostCard
                         key={item.id}
-                        item={item}
+                        post={item.post}
                         currentUser={currentUser}
-                        registeredIds={registeredIds}
-                        onRegister={handleEventRsvp}
+                        onChange={(action, payload) => {
+                          if (action === 'deleted') {
+                            setItems((curr) => curr.filter((row) => row.id !== item.id))
+                          } else if (action === 'updated' && payload) {
+                            const staysOnPage = kind === 'events'
+                              ? payload.category === 'EVENT'
+                              : jobType === 'job'
+                                ? payload.category === 'JOB'
+                                : jobType === 'internship'
+                                  ? payload.category === 'INTERNSHIP'
+                                  : ['JOB', 'INTERNSHIP'].includes(payload.category)
+                            setItems((curr) =>
+                              staysOnPage
+                                ? curr.map((row) => (row.id === item.id ? { ...row, post: payload } : row))
+                                : curr.filter((row) => row.id !== item.id),
+                            )
+                          }
+                        }}
                       />
                     )
-                    : <JobItem key={item.id} item={item} />,
-              )}
-            </div>
+                  }
+                  return kind === 'events' ? (
+                    <EventItem
+                      key={item.id}
+                      item={item}
+                      currentUser={currentUser}
+                      registeredIds={registeredIds}
+                      onRegister={handleEventRsvp}
+                    />
+                  ) : (
+                    <JobItem key={item.id} item={item} />
+                  )
+                })}
+              </div>
+            )
           )}
 
           {matchingPosts.length > 0 && (
@@ -710,15 +720,6 @@ function DirectoryPageInner({ kind, initialSearch, initialTab }) {
                     }}
                   />
                 ))}
-              </div>
-            </section>
-          )}
-
-          {communityNotices.length > 0 && (
-            <section className="legacy-opportunities" aria-label="Shared in community feed">
-              <h2 className="legacy-opportunities__heading">Shared in Community Feed</h2>
-              <div className="directory-list">
-                {communityNotices.map((post) => <LegacyNoticeItem key={post.id} post={post} />)}
               </div>
             </section>
           )}

@@ -1,10 +1,20 @@
 import { prisma } from '../config/database.js'
+import { buildPostIncludeForViewer, serializePost } from './posts.controller.js'
 import { buildUserFilterWhere, getAvailableFilterOptions, parseListQueryParam } from '../utils/filterHelpers.js'
-import { rankMembersByQuery } from '../utils/fuzzySearch.js'
-import { buildListingSourcePostWhere, buildPostVisibilityWhere } from '../utils/postVisibility.js'
+import { rankMembersByQuery, rankPostsByQuery } from '../utils/fuzzySearch.js'
+import { buildPostVisibilityWhere } from '../utils/postVisibility.js'
 
 const pageSchema = (value, fallback) => Math.max(1, Number.parseInt(value, 10) || fallback)
 const takeSchema = (value) => Math.min(30, Math.max(1, Number.parseInt(value, 10) || 12))
+
+function setNoStoreHeaders(res) {
+  res.set({
+    'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
+    Pragma: 'no-cache',
+    Expires: '0',
+    'Surrogate-Control': 'no-store',
+  })
+}
 
 export async function getPublicFilterOptions(_req, res) {
   const options = await getAvailableFilterOptions({ role: 'ALUMNI' })
@@ -13,15 +23,26 @@ export async function getPublicFilterOptions(_req, res) {
 
 export async function getPublicStats(req, res) {
   const now = new Date()
-  const listingFilter = buildListingSourcePostWhere(req.user)
-  const [alumni, opportunities, upcomingEvents] = await Promise.all([
+  const postVisibilityWhere = buildPostVisibilityWhere(req.user)
+  const [alumni, standaloneJobs, opportunityPosts, standaloneEvents, eventPosts] = await Promise.all([
     prisma.user.count({ where: { role: 'ALUMNI', accountStatus: 'ACTIVE' } }),
     prisma.job.count({
       where: {
         status: 'PUBLISHED',
-        AND: [
-          { OR: [{ closesAt: null }, { closesAt: { gte: now } }] },
-          listingFilter,
+        sourcePost: { is: null },
+        creator: { accountStatus: 'ACTIVE' },
+        OR: [{ closesAt: null }, { closesAt: { gte: now } }],
+      },
+    }),
+    prisma.post.count({
+      where: {
+        category: { in: ['JOB', 'INTERNSHIP'] },
+        isModerated: false,
+        author: { accountStatus: 'ACTIVE' },
+        ...postVisibilityWhere,
+        OR: [
+          { linkedJobId: null },
+          { linkedJob: { status: 'PUBLISHED', OR: [{ closesAt: null }, { closesAt: { gte: now } }] } },
         ],
       },
     }),
@@ -29,17 +50,31 @@ export async function getPublicStats(req, res) {
       where: {
         status: 'PUBLISHED',
         startsAt: { gte: now },
-        ...listingFilter,
+        sourcePost: { is: null },
+        creator: { accountStatus: 'ACTIVE' },
+      },
+    }),
+    prisma.post.count({
+      where: {
+        category: 'EVENT',
+        isModerated: false,
+        author: { accountStatus: 'ACTIVE' },
+        ...postVisibilityWhere,
+        OR: [
+          { linkedEventId: null },
+          { linkedEvent: { status: 'PUBLISHED', startsAt: { gte: now } } },
+        ],
       },
     }),
   ])
-  res.set({
-    'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
-    Pragma: 'no-cache',
-    Expires: '0',
-    'Surrogate-Control': 'no-store',
+  setNoStoreHeaders(res)
+  res.json({
+    data: {
+      alumni,
+      opportunities: standaloneJobs + opportunityPosts,
+      upcomingEvents: standaloneEvents + eventPosts,
+    },
   })
-  res.json({ data: { alumni, opportunities, upcomingEvents } })
 }
 
 export async function listPublicAlumni(req, res) {
@@ -101,17 +136,48 @@ export async function listPublicAlumni(req, res) {
 export async function listPublicEvents(req, res) {
   const page = pageSchema(req.query.page, 1)
   const limit = takeSchema(req.query.limit)
+  const search = typeof req.query.search === 'string' ? req.query.search.trim().slice(0, 80) : ''
   const now = new Date()
+  const viewerId = req.user?.sub || null
   const visibilityWhere = buildPostVisibilityWhere(req.user)
-  const where = {
+
+  const standaloneWhere = {
     status: 'PUBLISHED',
     startsAt: { gte: now },
+    sourcePost: { is: null },
     creator: { accountStatus: 'ACTIVE' },
-    ...buildListingSourcePostWhere(req.user),
+    ...(search
+      ? {
+          OR: [
+            { title: { contains: search, mode: 'insensitive' } },
+            { description: { contains: search, mode: 'insensitive' } },
+            { location: { contains: search, mode: 'insensitive' } },
+            { creator: { name: { contains: search, mode: 'insensitive' } } },
+          ],
+        }
+      : {}),
   }
-  const [items, total, legacyPosts] = await Promise.all([
+
+  const eventPostWhere = {
+    category: 'EVENT',
+    isModerated: false,
+    author: { accountStatus: 'ACTIVE' },
+    ...visibilityWhere,
+    OR: [
+      { linkedEventId: null },
+      { linkedEvent: { status: 'PUBLISHED' } },
+    ],
+  }
+
+  const [rawPosts, standaloneEvents] = await Promise.all([
+    prisma.post.findMany({
+      where: eventPostWhere,
+      include: buildPostIncludeForViewer(viewerId),
+      orderBy: { createdAt: 'desc' },
+      take: 300,
+    }),
     prisma.event.findMany({
-      where,
+      where: standaloneWhere,
       select: {
         id: true,
         title: true,
@@ -120,40 +186,50 @@ export async function listPublicEvents(req, res) {
         startsAt: true,
         endsAt: true,
         registrationUrl: true,
+        createdAt: true,
         creator: { select: { id: true, name: true, role: true, profileImageUrl: true } },
-        sourcePost: { select: { id: true } },
       },
       orderBy: { startsAt: 'asc' },
-      skip: (page - 1) * limit,
-      take: limit,
+      take: 200,
     }),
-    prisma.event.count({ where }),
-    page === 1
-      ? prisma.post.findMany({
-          where: {
-            category: 'EVENT',
-            linkedEventId: null,
-            isModerated: false,
-            author: { accountStatus: 'ACTIVE' },
-            ...visibilityWhere,
-          },
-          select: {
-            id: true,
-            title: true,
-            body: true,
-            category: true,
-            createdAt: true,
-            author: { select: { id: true, name: true, role: true, profileImageUrl: true } },
-          },
-          orderBy: { createdAt: 'desc' },
-          take: 10,
-        })
-      : Promise.resolve([]),
   ])
+
+  const filteredPosts = search ? rankPostsByQuery(rawPosts, search) : rawPosts
+  const postEntries = filteredPosts.map((post) => {
+    const serialized = serializePost(post, viewerId)
+    return {
+      id: serialized.id,
+      entryType: 'post',
+      title: serialized.linkedEvent?.title || serialized.title || 'Community Event',
+      description: serialized.body,
+      location: serialized.linkedEvent?.location || null,
+      startsAt: serialized.linkedEvent?.startsAt || null,
+      endsAt: serialized.linkedEvent?.endsAt || null,
+      registrationUrl: serialized.linkedEvent?.registrationUrl || null,
+      createdAt: serialized.createdAt,
+      creator: serialized.author,
+      post: serialized,
+    }
+  })
+
+  const standaloneEntries = standaloneEvents.map((ev) => ({
+    ...ev,
+    entryType: 'event',
+  }))
+
+  const combined = [...postEntries, ...standaloneEntries]
+  if (!search) {
+    combined.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+  }
+
+  const total = combined.length
+  const paged = combined.slice((page - 1) * limit, page * limit)
+
+  setNoStoreHeaders(res)
   res.json({
-    data: items,
-    communityNotices: legacyPosts,
-    pagination: { page, limit, total, pages: Math.ceil(total / limit) },
+    data: paged,
+    communityNotices: [],
+    pagination: { page, limit, total, pages: total > 0 ? Math.ceil(total / limit) : 0 },
   })
 }
 
@@ -162,15 +238,24 @@ export async function listPublicJobs(req, res) {
   const limit = takeSchema(req.query.limit)
   const search = typeof req.query.search === 'string' ? req.query.search.trim().slice(0, 80) : ''
   const typeFilter = ['job', 'internship'].includes(req.query.type) ? req.query.type : 'all'
-
+  const now = new Date()
+  const viewerId = req.user?.sub || null
   const visibilityWhere = buildPostVisibilityWhere(req.user)
-  const where = {
+
+  const postCategories =
+    typeFilter === 'job'
+      ? ['JOB']
+      : typeFilter === 'internship'
+        ? ['INTERNSHIP']
+        : ['JOB', 'INTERNSHIP']
+
+  const standaloneWhere = {
     status: 'PUBLISHED',
+    sourcePost: { is: null },
     creator: { accountStatus: 'ACTIVE' },
     ...(typeFilter === 'job' ? { isInternship: false } : typeFilter === 'internship' ? { isInternship: true } : {}),
     AND: [
-      { OR: [{ closesAt: null }, { closesAt: { gte: new Date() } }] },
-      buildListingSourcePostWhere(req.user),
+      { OR: [{ closesAt: null }, { closesAt: { gte: now } }] },
       ...(search
         ? [
             {
@@ -178,6 +263,9 @@ export async function listPublicJobs(req, res) {
                 { title: { contains: search, mode: 'insensitive' } },
                 { company: { contains: search, mode: 'insensitive' } },
                 { location: { contains: search, mode: 'insensitive' } },
+                { description: { contains: search, mode: 'insensitive' } },
+                { employmentType: { contains: search, mode: 'insensitive' } },
+                { creator: { name: { contains: search, mode: 'insensitive' } } },
               ],
             },
           ]
@@ -185,16 +273,26 @@ export async function listPublicJobs(req, res) {
     ],
   }
 
-  const legacyCategories =
-    typeFilter === 'job'
-      ? ['JOB']
-      : typeFilter === 'internship'
-        ? ['INTERNSHIP']
-        : ['JOB', 'INTERNSHIP']
+  const opportunityPostWhere = {
+    category: { in: postCategories },
+    isModerated: false,
+    author: { accountStatus: 'ACTIVE' },
+    ...visibilityWhere,
+    OR: [
+      { linkedJobId: null },
+      { linkedJob: { status: 'PUBLISHED', OR: [{ closesAt: null }, { closesAt: { gte: now } }] } },
+    ],
+  }
 
-  const [items, total, legacyPosts] = await Promise.all([
+  const [rawPosts, standaloneJobs] = await Promise.all([
+    prisma.post.findMany({
+      where: opportunityPostWhere,
+      include: buildPostIncludeForViewer(viewerId),
+      orderBy: { createdAt: 'desc' },
+      take: 300,
+    }),
     prisma.job.findMany({
-      where,
+      where: standaloneWhere,
       select: {
         id: true,
         title: true,
@@ -207,46 +305,50 @@ export async function listPublicJobs(req, res) {
         closesAt: true,
         createdAt: true,
         creator: { select: { id: true, name: true, role: true, profileImageUrl: true } },
-        sourcePost: { select: { id: true } },
       },
       orderBy: { createdAt: 'desc' },
-      skip: (page - 1) * limit,
-      take: limit,
+      take: 200,
     }),
-    prisma.job.count({ where }),
-    page === 1
-      ? prisma.post.findMany({
-          where: {
-            category: { in: legacyCategories },
-            linkedJobId: null,
-            isModerated: false,
-            author: { accountStatus: 'ACTIVE' },
-            ...visibilityWhere,
-            ...(search
-              ? {
-                  OR: [
-                    { title: { contains: search, mode: 'insensitive' } },
-                    { body: { contains: search, mode: 'insensitive' } },
-                  ],
-                }
-              : {}),
-          },
-          select: {
-            id: true,
-            title: true,
-            body: true,
-            category: true,
-            createdAt: true,
-            author: { select: { id: true, name: true, role: true, profileImageUrl: true } },
-          },
-          orderBy: { createdAt: 'desc' },
-          take: 10,
-        })
-      : Promise.resolve([]),
   ])
+
+  const filteredPosts = search ? rankPostsByQuery(rawPosts, search) : rawPosts
+  const postEntries = filteredPosts.map((post) => {
+    const serialized = serializePost(post, viewerId)
+    const isInternship = serialized.category === 'INTERNSHIP'
+    return {
+      id: serialized.id,
+      entryType: 'post',
+      title: serialized.linkedJob?.title || serialized.title || (isInternship ? 'Internship Opportunity' : 'Job Opportunity'),
+      company: serialized.linkedJob?.company || serialized.author?.company || serialized.author?.name || '',
+      description: serialized.body,
+      location: serialized.linkedJob?.location || null,
+      employmentType: serialized.linkedJob?.employmentType || null,
+      applicationUrl: serialized.linkedJob?.applicationUrl || null,
+      isInternship,
+      closesAt: serialized.linkedJob?.closesAt || null,
+      createdAt: serialized.createdAt,
+      creator: serialized.author,
+      post: serialized,
+    }
+  })
+
+  const standaloneEntries = standaloneJobs.map((job) => ({
+    ...job,
+    entryType: 'job',
+  }))
+
+  const combined = [...postEntries, ...standaloneEntries]
+  if (!search) {
+    combined.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+  }
+
+  const total = combined.length
+  const paged = combined.slice((page - 1) * limit, page * limit)
+
+  setNoStoreHeaders(res)
   res.json({
-    data: items,
-    communityNotices: legacyPosts,
-    pagination: { page, limit, total, pages: Math.ceil(total / limit) },
+    data: paged,
+    communityNotices: [],
+    pagination: { page, limit, total, pages: total > 0 ? Math.ceil(total / limit) : 0 },
   })
 }

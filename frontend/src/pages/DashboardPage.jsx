@@ -202,8 +202,9 @@ function DashboardPage() {
   }, [focusedPostId, loading, posts])
 
   function loadSidebarListings() {
-    api.get('/public/events', { params: { limit: 3 } }).then(({ data }) => setEvents(data.data ?? [])).catch(() => setEvents([]))
-    api.get('/public/jobs', { params: { limit: 3 } }).then(({ data }) => setJobs(data.data ?? [])).catch(() => setJobs([]))
+    const cacheOpts = { params: { limit: 3, _t: Date.now() }, headers: { 'Cache-Control': 'no-cache', Pragma: 'no-cache' } }
+    api.get('/public/events', cacheOpts).then(({ data }) => setEvents(data.data ?? [])).catch(() => setEvents([]))
+    api.get('/public/jobs', cacheOpts).then(({ data }) => setJobs(data.data ?? [])).catch(() => setJobs([]))
   }
 
   function loadCustomCategories() {
@@ -841,12 +842,25 @@ function DashboardPage() {
             {events.length ? events.map((event) => (
               <Link className="mini-listing" to="/events" key={event.id}>
                 <span className="mini-date">
-                  <strong>{new Date(event.startsAt).toLocaleDateString(undefined, { day: '2-digit' })}</strong>
-                  <small>{new Date(event.startsAt).toLocaleDateString(undefined, { month: 'short' })}</small>
+                  {event.startsAt ? (
+                    <>
+                      <strong>{new Date(event.startsAt).toLocaleDateString(undefined, { day: '2-digit' })}</strong>
+                      <small>{new Date(event.startsAt).toLocaleDateString(undefined, { month: 'short' })}</small>
+                    </>
+                  ) : (
+                    <CalendarDays size={15} />
+                  )}
                 </span>
                 <span>
                   <strong>{event.title}</strong>
-                  <small>{event.location || 'Online'} · {new Date(event.startsAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</small>
+                  <small>
+                    {[
+                      event.location || (event.startsAt ? 'Online' : null),
+                      event.startsAt
+                        ? new Date(event.startsAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+                        : 'Community event',
+                    ].filter(Boolean).join(' · ')}
+                  </small>
                 </span>
               </Link>
             )) : <p className="module-empty">Upcoming community events will show here.</p>}
@@ -859,7 +873,7 @@ function DashboardPage() {
                 <span className="mini-job__icon"><BriefcaseBusiness size={15} /></span>
                 <span>
                   <strong>{job.title}</strong>
-                  <small>{job.company}{job.location ? ` · ${job.location}` : ''}{job.isInternship ? ' · Internship' : ''}</small>
+                  <small>{[job.company, job.location, job.isInternship ? 'Internship' : null].filter(Boolean).join(' · ')}</small>
                 </span>
               </Link>
             )) : <p className="module-empty">New jobs and internships from the network will show here.</p>}

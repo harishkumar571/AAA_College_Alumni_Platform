@@ -21,7 +21,7 @@ import {
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import toast from 'react-hot-toast'
-import { Link } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import Avatar from '../ui/Avatar.jsx'
 import Badge from '../ui/Badge.jsx'
 import Button from '../ui/Button.jsx'
@@ -47,6 +47,13 @@ const CATEGORY_META = {
   HACKATHON: { label: 'Hackathon', tone: 'amber' },
   MEDIA: { label: 'Media', tone: 'neutral' },
 }
+
+const EDITABLE_CATEGORIES = [
+  ['OTHERS', 'Others'],
+  ['JOB', 'Jobs'],
+  ['INTERNSHIP', 'Internships'],
+  ['EVENT', 'Events'],
+]
 
 function renderPostBodyWithLinks(text) {
   if (!text) return null
@@ -117,6 +124,7 @@ function PostCard({ post, currentUser, onChange }) {
   const [shareMenuOpen, setShareMenuOpen] = useState(false)
   const [shareModalOpen, setShareModalOpen] = useState(false)
   const [editing, setEditing] = useState(false)
+  const [editCategory, setEditCategory] = useState(() => (post.category === 'NORMAL' ? 'OTHERS' : post.category))
   const [editTitle, setEditTitle] = useState(post.title || '')
   const [editBody, setEditBody] = useState(post.body || '')
   const [editCustomCategory, setEditCustomCategory] = useState(post.customCategory || '')
@@ -128,6 +136,7 @@ function PostCard({ post, currentUser, onChange }) {
   const [savingEdit, setSavingEdit] = useState(false)
   const [lightboxIndex, setLightboxIndex] = useState(null)
   const shareMenuRef = useRef(null)
+  const location = useLocation()
 
   const imageMedia = (post.media || []).filter((item) => item.type === 'IMAGE')
   const videoMedia = (post.media || []).find((item) => item.type === 'VIDEO') || null
@@ -177,6 +186,7 @@ function PostCard({ post, currentUser, onChange }) {
     .filter(Boolean)
     .join(' · ')
   const isOthersPost = post.category === 'OTHERS' || post.category === 'NORMAL'
+  const isEditingOthers = editCategory === 'OTHERS' || editCategory === 'NORMAL'
   const categoryInfo = isOthersPost && post.customCategory
     ? { label: post.customCategory, tone: 'blue' }
     : CATEGORY_META[post.category] || { label: post.category, tone: 'neutral' }
@@ -184,6 +194,10 @@ function PostCard({ post, currentUser, onChange }) {
   const AudienceIcon = audienceMeta.isAll ? Globe : Lock
 
   async function handleReaction(chosenType) {
+    if (!currentUser) {
+      toast('Sign in to react to community posts.')
+      return
+    }
     if (liking) return
     const prevMyReaction = myReaction
     const prevSummary = reactionSummary
@@ -221,6 +235,10 @@ function PostCard({ post, currentUser, onChange }) {
   }
 
   async function toggleSaved() {
+    if (!currentUser) {
+      toast('Sign in to save community posts.')
+      return
+    }
     if (savingPost) return
     const prevSaved = saved
     const nextSaved = !prevSaved
@@ -245,18 +263,20 @@ function PostCard({ post, currentUser, onChange }) {
   async function savePostEdit(event) {
     event.preventDefault()
     if (!editBody.trim() || editAudience.length === 0 || savingEdit) return
-    if (isOthersPost && editCustomCategory.trim().length < 2) {
+    if (isEditingOthers && editCustomCategory.trim().length < 2) {
       toast.error('Please enter a category name (at least 2 characters).')
       return
     }
     setSavingEdit(true)
     try {
       await api.get('/auth/csrf')
+      const normalizedEditCategory = editCategory === 'NORMAL' ? 'OTHERS' : editCategory
       const { data } = await api.patch(`/posts/${post.id}`, {
+        category: normalizedEditCategory,
         title: editTitle.trim() ? editTitle.trim() : null,
         body: editBody.trim(),
         visibleToRoles: editAudience,
-        ...(isOthersPost ? { customCategory: editCustomCategory.trim() } : {}),
+        customCategory: isEditingOthers ? editCustomCategory.trim() : null,
       })
       setEditing(false)
       setMenuOpen(false)
@@ -283,6 +303,10 @@ function PostCard({ post, currentUser, onChange }) {
   }
 
   async function showComments() {
+    if (!currentUser) {
+      toast('Sign in to view and join discussions.')
+      return
+    }
     if (isMobileViewport) {
       setMobileCommentsOpen(true)
       if (comments === null) {
@@ -299,7 +323,7 @@ function PostCard({ post, currentUser, onChange }) {
 
   async function submitComment(event) {
     event.preventDefault()
-    if (!commentText.trim()) return
+    if (!currentUser || !commentText.trim()) return
     setSending(true)
     try {
       const { data } = await api.post(`/posts/${post.id}/comments`, { body: commentText.trim() })
@@ -388,63 +412,79 @@ function PostCard({ post, currentUser, onChange }) {
         </Link>
         <div className="post-card__right">
           <Badge tone={categoryInfo.tone}>{categoryInfo.label}</Badge>
-          <div className="post-menu">
-            <button
-              className="icon-button"
-              type="button"
-              aria-label="Post options"
-              aria-expanded={menuOpen}
-              onClick={() => setMenuOpen((open) => !open)}
-            >
-              <MoreHorizontal size={18} />
-            </button>
-            {menuOpen && (
-              <div className="post-menu__popup">
-                {canEdit && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditTitle(post.title || '')
-                      setEditBody(post.body || '')
-                      setEditCustomCategory(post.customCategory || '')
-                      setEditAudience(
-                        Array.isArray(post.visibleToRoles) && post.visibleToRoles.length > 0
-                          ? post.visibleToRoles
-                          : [...DEFAULT_AUDIENCE_ROLES],
-                      )
-                      setEditing(true)
-                      setMenuOpen(false)
-                    }}
-                  >
-                    <Pencil size={15} /> Edit post
-                  </button>
-                )}
-                {canDelete && (
-                  <button type="button" onClick={remove}>
-                    <Trash2 size={15} /> Delete post
-                  </button>
-                )}
-                {!isOwner && (
-                  <button type="button" onClick={report}>
-                    <Flag size={15} /> Report post
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
+          {currentUser && (
+            <div className="post-menu">
+              <button
+                className="icon-button"
+                type="button"
+                aria-label="Post options"
+                aria-expanded={menuOpen}
+                onClick={() => setMenuOpen((open) => !open)}
+              >
+                <MoreHorizontal size={18} />
+              </button>
+              {menuOpen && (
+                <div className="post-menu__popup">
+                  {canEdit && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditCategory(post.category === 'NORMAL' ? 'OTHERS' : post.category)
+                        setEditTitle(post.title || '')
+                        setEditBody(post.body || '')
+                        setEditCustomCategory(post.customCategory || '')
+                        setEditAudience(
+                          Array.isArray(post.visibleToRoles) && post.visibleToRoles.length > 0
+                            ? post.visibleToRoles
+                            : [...DEFAULT_AUDIENCE_ROLES],
+                        )
+                        setEditing(true)
+                        setMenuOpen(false)
+                      }}
+                    >
+                      <Pencil size={15} /> Edit post
+                    </button>
+                  )}
+                  {canDelete && (
+                    <button type="button" onClick={remove}>
+                      <Trash2 size={15} /> Delete post
+                    </button>
+                  )}
+                  {!isOwner && (
+                    <button type="button" onClick={report}>
+                      <Flag size={15} /> Report post
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </header>
 
       {editing ? (
         <form className="post-edit-form" onSubmit={savePostEdit}>
-          <input
-            aria-label="Post title"
-            placeholder="Title (optional)"
-            maxLength={180}
-            value={editTitle}
-            onChange={(event) => setEditTitle(event.target.value)}
-          />
-          {isOthersPost && (
+          <div className="composer-meta-row">
+            <select
+              className="composer-category"
+              aria-label="Post category"
+              disabled={savingEdit}
+              value={editCategory}
+              onChange={(event) => setEditCategory(event.target.value)}
+            >
+              {EDITABLE_CATEGORIES.map(([value, label]) => (
+                <option key={value} value={value}>{label}</option>
+              ))}
+            </select>
+            <input
+              aria-label="Post title"
+              placeholder="Title (optional)"
+              maxLength={180}
+              value={editTitle}
+              onChange={(event) => setEditTitle(event.target.value)}
+            />
+          </div>
+          {isEditingOthers && (
             <CustomCategoryInput
               value={editCustomCategory}
               onChange={setEditCustomCategory}
@@ -469,7 +509,7 @@ function PostCard({ post, currentUser, onChange }) {
             <Button
               type="submit"
               size="small"
-              disabled={savingEdit || !editBody.trim() || editAudience.length === 0 || (isOthersPost && editCustomCategory.trim().length < 2)}
+              disabled={savingEdit || !editBody.trim() || editAudience.length === 0 || (isEditingOthers && editCustomCategory.trim().length < 2)}
             >
               {savingEdit ? 'Saving…' : 'Save changes'}
             </Button>
@@ -498,7 +538,9 @@ function PostCard({ post, currentUser, onChange }) {
                 Event Link <ArrowUpRight size={14} />
               </a>
             )}
-            <Link className="text-link" to="/events">View in Events →</Link>
+            {location.pathname !== '/events' && (
+              <Link className="text-link" to="/events">View in Events →</Link>
+            )}
           </div>
         </div>
       )}
@@ -519,7 +561,9 @@ function PostCard({ post, currentUser, onChange }) {
                 Apply <ArrowUpRight size={14} />
               </a>
             )}
-            <Link className="text-link" to="/jobs">View in Jobs →</Link>
+            {location.pathname !== '/jobs' && (
+              <Link className="text-link" to="/jobs">View in Jobs →</Link>
+            )}
           </div>
         </div>
       )}
@@ -585,16 +629,18 @@ function PostCard({ post, currentUser, onChange }) {
           </button>
           {shareMenuOpen && (
             <div className="share-menu__popup" role="menu">
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  setShareMenuOpen(false)
-                  setShareModalOpen(true)
-                }}
-              >
-                <Send size={15} /> Send in message
-              </button>
+              {currentUser && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setShareMenuOpen(false)
+                    setShareModalOpen(true)
+                  }}
+                >
+                  <Send size={15} /> Send in message
+                </button>
+              )}
               <button type="button" role="menuitem" onClick={copyPostLink}>
                 <Copy size={15} /> Copy link
               </button>
@@ -623,19 +669,21 @@ function PostCard({ post, currentUser, onChange }) {
       </div>
       {!isMobileViewport && comments !== null && (
         <div className="post-comments">
-          <form className="comment-form" onSubmit={submitComment}>
-            <Avatar name={currentUser.name} src={currentUser.profileImageUrl} size="small" />
-            <input
-              aria-label="Write a comment"
-              value={commentText}
-              onChange={(event) => setCommentText(event.target.value)}
-              placeholder="Add to the conversation..."
-              maxLength={2000}
-            />
-            <button type="submit" disabled={sending || !commentText.trim()}>
-              {sending ? '...' : 'Send'}
-            </button>
-          </form>
+          {currentUser && (
+            <form className="comment-form" onSubmit={submitComment}>
+              <Avatar name={currentUser.name} src={currentUser.profileImageUrl} size="small" />
+              <input
+                aria-label="Write a comment"
+                value={commentText}
+                onChange={(event) => setCommentText(event.target.value)}
+                placeholder="Add to the conversation..."
+                maxLength={2000}
+              />
+              <button type="submit" disabled={sending || !commentText.trim()}>
+                {sending ? '...' : 'Send'}
+              </button>
+            </form>
+          )}
           {comments.length === 0 ? (
             <p className="no-comments">No comments yet. Start a thoughtful conversation.</p>
           ) : (

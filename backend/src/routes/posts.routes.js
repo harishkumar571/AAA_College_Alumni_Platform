@@ -143,6 +143,7 @@ const createSchema = z.object({
 
 const updateSchema = z.object({
   body: z.object({
+    category: z.enum(postCategories).optional(),
     title: optionalText(180).nullable(),
     body: z.string().trim().min(1, 'Post text cannot be empty').max(5000).optional(),
     customCategory: z.preprocess(

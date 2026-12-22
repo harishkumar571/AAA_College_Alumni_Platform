@@ -75,6 +75,12 @@ export const postInclude = {
   likes: { select: { userId: true, type: true } },
 }
 
+export function buildPostIncludeForViewer(viewerId) {
+  return viewerId
+    ? { ...postInclude, savedBy: { where: { userId: viewerId }, select: { id: true } } }
+    : postInclude
+}
+
 function buildReactionStats(likes = [], viewerId) {
   const counts = Object.fromEntries(REACTION_ORDER.map((type) => [type, 0]))
   let myReaction = null
@@ -412,7 +418,17 @@ export async function updatePost(req, res) {
     prisma.user.findUnique({ where: { id: req.user.sub }, select: { role: true, accountStatus: true } }),
     prisma.post.findUnique({
       where: { id: req.params.postId },
-      select: { id: true, authorId: true, category: true, isModerated: true, linkedEventId: true, linkedJobId: true, body: true },
+      select: {
+        id: true,
+        authorId: true,
+        category: true,
+        customCategory: true,
+        customCategoryKey: true,
+        isModerated: true,
+        linkedEventId: true,
+        linkedJobId: true,
+        body: true,
+      },
     }),
   ])
   if (!user) throw new AppError('Authentication required', 401)
@@ -423,37 +439,55 @@ export async function updatePost(req, res) {
     throw new AppError('Only active alumni and staff accounts can edit posts', 403)
   }
 
-  const { title, body, customCategory: rawCustomCategory, visibleToRoles, eventDetails, jobDetails } = req.validated.body
+  const { category: requestedCategory, title, body, customCategory: rawCustomCategory, visibleToRoles, eventDetails, jobDetails } = req.validated.body
+  const nextCategory = requestedCategory
+    ? (requestedCategory === 'NORMAL' ? 'OTHERS' : requestedCategory)
+    : (post.category === 'NORMAL' ? 'OTHERS' : post.category)
+  const isOthersCategory = nextCategory === 'OTHERS'
+
   let resolvedCustomCategory
   if (rawCustomCategory !== undefined) {
-    if (!['OTHERS', 'NORMAL'].includes(post.category)) {
-      throw new AppError('Custom category names apply only to Others posts', 400)
-    }
-    if (rawCustomCategory === null || String(rawCustomCategory).trim().length < 2) {
+    if (!isOthersCategory) {
+      if (rawCustomCategory !== null) {
+        throw new AppError('Custom category names apply only to Others posts', 400)
+      }
+    } else if (rawCustomCategory === null || String(rawCustomCategory).trim().length < 2) {
       throw new AppError('Provide a category name of at least 2 characters', 400)
+    } else {
+      resolvedCustomCategory = await resolveCanonicalCustomCategory(rawCustomCategory)
     }
-    resolvedCustomCategory = await resolveCanonicalCustomCategory(rawCustomCategory)
+  } else if (requestedCategory && isOthersCategory && !post.customCategoryKey) {
+    throw new AppError('Provide a category name of at least 2 characters for Others posts', 400)
   }
+
+  const shouldClearLinkedEvent = Boolean(post.linkedEventId && nextCategory !== 'EVENT')
+  const shouldClearLinkedJob = Boolean(post.linkedJobId && !['JOB', 'INTERNSHIP'].includes(nextCategory))
 
   const updated = await prisma.$transaction(async (tx) => {
     const nextPost = await tx.post.update({
       where: { id: post.id },
       data: {
+        ...(requestedCategory ? { category: nextCategory } : {}),
         ...(title !== undefined ? { title } : {}),
         ...(body !== undefined ? { body } : {}),
-        ...(resolvedCustomCategory
-          ? {
-              category: 'OTHERS',
-              customCategory: resolvedCustomCategory.customCategory,
-              customCategoryKey: resolvedCustomCategory.customCategoryKey,
-            }
-          : {}),
+        ...(!isOthersCategory
+          ? { customCategory: null, customCategoryKey: null }
+          : resolvedCustomCategory
+            ? {
+                customCategory: resolvedCustomCategory.customCategory,
+                customCategoryKey: resolvedCustomCategory.customCategoryKey,
+              }
+            : {}),
         ...(visibleToRoles !== undefined ? { visibleToRoles: normalizeAudienceRoles(visibleToRoles) } : {}),
+        ...(shouldClearLinkedEvent ? { linkedEventId: null } : {}),
+        ...(shouldClearLinkedJob ? { linkedJobId: null } : {}),
       },
-      include: { ...postInclude, savedBy: { where: { userId: req.user.sub }, select: { id: true } } },
+      include: buildPostIncludeForViewer(req.user.sub),
     })
 
-    if (post.linkedEventId && (eventDetails || body !== undefined || title !== undefined)) {
+    if (shouldClearLinkedEvent) {
+      await tx.event.deleteMany({ where: { id: post.linkedEventId } })
+    } else if (post.linkedEventId && (eventDetails || body !== undefined || title !== undefined)) {
       await tx.event.update({
         where: { id: post.linkedEventId },
         data: {
@@ -467,10 +501,13 @@ export async function updatePost(req, res) {
       })
     }
 
-    if (post.linkedJobId && (jobDetails || body !== undefined || title !== undefined)) {
+    if (shouldClearLinkedJob) {
+      await tx.job.deleteMany({ where: { id: post.linkedJobId } })
+    } else if (post.linkedJobId && (requestedCategory || jobDetails || body !== undefined || title !== undefined)) {
       await tx.job.update({
         where: { id: post.linkedJobId },
         data: {
+          ...(requestedCategory ? { isInternship: nextCategory === 'INTERNSHIP' } : {}),
           ...(jobDetails?.title || title ? { title: jobDetails?.title || title } : {}),
           ...(jobDetails?.company ? { company: jobDetails.company } : {}),
           ...(body !== undefined ? { description: body } : {}),
@@ -484,7 +521,7 @@ export async function updatePost(req, res) {
 
     return tx.post.findUnique({
       where: { id: nextPost.id },
-      include: { ...postInclude, savedBy: { where: { userId: req.user.sub }, select: { id: true } } },
+      include: buildPostIncludeForViewer(req.user.sub),
     })
   })
 

@@ -198,7 +198,7 @@ function MemberSearchBox({
       return
     }
     const trimmed = searchQuery.trim()
-    const targetPath = location.pathname === '/jobs' ? '/jobs' : '/alumni'
+    const targetPath = location.pathname === '/jobs' || location.pathname === '/events' ? location.pathname : '/alumni'
     setDropdownOpen(false)
     navigate(trimmed ? `${targetPath}?search=${encodeURIComponent(trimmed)}` : targetPath)
     onNavigate?.()
@@ -397,7 +397,7 @@ function MobileSearchOverlay({ open, onClose, user, initialQuery }) {
   function submitSearch(event) {
     event.preventDefault()
     const trimmed = searchQuery.trim()
-    const targetPath = location.pathname === '/jobs' ? '/jobs' : '/alumni'
+    const targetPath = location.pathname === '/jobs' || location.pathname === '/events' ? location.pathname : '/alumni'
     onClose()
     navigate(trimmed ? `${targetPath}?search=${encodeURIComponent(trimmed)}` : targetPath)
   }
