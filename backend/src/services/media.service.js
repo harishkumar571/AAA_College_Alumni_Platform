@@ -72,10 +72,24 @@ export async function saveUserPostMedia({
 
   if (mediaType === 'VIDEO') {
     const resolvedDuration = cloudAsset.durationSeconds ?? durationSeconds
-    if (
-      resolvedDuration !== null &&
-      resolvedDuration > mediaLimits.videoMaxDurationSeconds
-    ) {
+    const hasVideoStream = Boolean(cloudAsset.width && cloudAsset.height)
+    const isValidDuration =
+      typeof resolvedDuration === 'number' &&
+      Number.isFinite(resolvedDuration) &&
+      resolvedDuration > 0
+
+    if (!isValidDuration || !hasVideoStream || cloudAsset.resourceType !== 'video') {
+      await deleteCloudinaryAsset(cloudAsset.publicId, {
+        type: 'VIDEO',
+        deliveryType: cloudAsset.deliveryType,
+      }).catch(() => {})
+      throw new AppError(
+        'The uploaded video is corrupted or missing playable stream metadata',
+        415,
+      )
+    }
+
+    if (resolvedDuration > mediaLimits.videoMaxDurationSeconds) {
       await deleteCloudinaryAsset(cloudAsset.publicId, {
         type: 'VIDEO',
         deliveryType: cloudAsset.deliveryType,

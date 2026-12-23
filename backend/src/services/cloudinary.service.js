@@ -47,13 +47,28 @@ export async function uploadPostMediaFile({ filePath, resourceType, deliveryType
       ? 'college-alumni-platform/posts/videos'
       : 'college-alumni-platform/posts/images'
 
-  const result = await cloudinary.uploader.upload(filePath, {
-    folder,
-    resource_type: resourceType,
-    type: deliveryType,
-    unique_filename: true,
-    overwrite: false,
-  })
+  let result
+  try {
+    result = await cloudinary.uploader.upload(filePath, {
+      folder,
+      resource_type: resourceType,
+      type: deliveryType,
+      unique_filename: true,
+      overwrite: false,
+      timeout: 120000,
+    })
+  } catch (error) {
+    if (error instanceof AppError) throw error
+    if (error?.http_code && error.http_code >= 400 && error.http_code < 500) {
+      throw new AppError(
+        resourceType === 'video'
+          ? 'The uploaded video could not be decoded. Please upload a valid MP4 or WebM file.'
+          : 'The uploaded image could not be processed. Please upload a valid JPG, PNG, or WebP file.',
+        415,
+      )
+    }
+    throw new AppError('Media upload failed. Please try again.', 502)
+  }
 
   if (!result?.secure_url || !result.public_id) {
     throw new AppError('Media storage returned an invalid response', 502)
@@ -63,6 +78,8 @@ export async function uploadPostMediaFile({ filePath, resourceType, deliveryType
     url: result.secure_url,
     publicId: result.public_id,
     deliveryType: result.type || deliveryType,
+    resourceType: result.resource_type || resourceType,
+    format: result.format || null,
     width: typeof result.width === 'number' ? result.width : null,
     height: typeof result.height === 'number' ? result.height : null,
     durationSeconds: typeof result.duration === 'number' ? result.duration : null,

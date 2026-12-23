@@ -34,7 +34,7 @@ import { useAuth } from '../hooks/useAuth.js'
 import api from '../services/api.js'
 
 const IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp'])
-const VIDEO_TYPES = new Set(['video/mp4', 'video/webm'])
+const VIDEO_TYPES = new Set(['video/mp4', 'video/webm', 'application/mp4', 'video/x-m4v'])
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024
 const MAX_VIDEO_BYTES = 30 * 1024 * 1024
 const MAX_IMAGES = 4
@@ -335,6 +335,7 @@ function DashboardPage() {
       const formData = new FormData()
       formData.append('file', file)
       const { data } = await api.post('/media/post-media', formData, {
+        timeout: 120000,
         headers: { 'Content-Type': 'multipart/form-data' },
         onUploadProgress: (progressEvent) => {
           if (!progressEvent.total) return
@@ -408,7 +409,10 @@ function DashboardPage() {
       setMediaError('Only 1 video is allowed per post.')
       return
     }
-    if (!VIDEO_TYPES.has(file.type)) {
+    const isSupportedVideoType =
+      VIDEO_TYPES.has(file.type) ||
+      ((!file.type || file.type === 'application/octet-stream') && /\.(mp4|m4v|webm)$/i.test(file.name || ''))
+    if (!isSupportedVideoType) {
       setMediaError('Only MP4 and WebM videos are supported.')
       return
     }
@@ -1065,7 +1069,7 @@ function DashboardPage() {
                   {item.kind === 'IMAGE' ? (
                     <img src={item.previewUrl} alt={item.name} />
                   ) : (
-                    <video src={item.previewUrl} controls preload="metadata" />
+                    <video src={item.previewUrl} controls preload="metadata" playsInline />
                   )}
                   <button
                     type="button"

@@ -19,6 +19,20 @@ const storage = multer.diskStorage({
   },
 })
 
+const MP4_EQUIVALENT_MIMES = new Set(['video/mp4', 'application/mp4', 'video/x-m4v'])
+
+export function resolveUploadedVideoMime(file) {
+  if (!file) return null
+  if (mediaLimits.videoMimeTypes.has(file.mimetype)) return file.mimetype
+  if (MP4_EQUIVALENT_MIMES.has(file.mimetype)) return 'video/mp4'
+  if (!file.mimetype || file.mimetype === 'application/octet-stream') {
+    const lower = (file.originalname || '').toLowerCase()
+    if (lower.endsWith('.mp4') || lower.endsWith('.m4v')) return 'video/mp4'
+    if (lower.endsWith('.webm')) return 'video/webm'
+  }
+  return null
+}
+
 export const postMediaUpload = multer({
   storage,
   limits: {
@@ -29,7 +43,7 @@ export const postMediaUpload = multer({
   fileFilter: (_req, file, callback) => {
     const allowed =
       mediaLimits.imageMimeTypes.has(file.mimetype) ||
-      mediaLimits.videoMimeTypes.has(file.mimetype)
+      Boolean(resolveUploadedVideoMime(file))
     if (!allowed) {
       const error = new Error('Only JPG, JPEG, PNG, WebP images and MP4, WebM videos are allowed')
       error.statusCode = 415

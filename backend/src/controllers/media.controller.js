@@ -1,5 +1,5 @@
 import { mediaLimits } from '../config/mediaLimits.js'
-import { cleanupTempUpload } from '../middleware/postMediaUpload.js'
+import { cleanupTempUpload, resolveUploadedVideoMime } from '../middleware/postMediaUpload.js'
 import { deleteUnattachedUserMedia, saveUserImage, saveUserPostMedia } from '../services/media.service.js'
 import { AppError } from '../utils/AppError.js'
 import { detectImageType } from '../utils/imageSignature.js'
@@ -32,7 +32,8 @@ export async function uploadPostMedia(req, res) {
     }
 
     const isImage = mediaLimits.imageMimeTypes.has(req.file.mimetype)
-    const isVideo = mediaLimits.videoMimeTypes.has(req.file.mimetype)
+    const videoMime = !isImage ? resolveUploadedVideoMime(req.file) : null
+    const isVideo = Boolean(videoMime)
 
     if (!isImage && !isVideo) {
       throw new AppError('Only JPG, JPEG, PNG, WebP images and MP4, WebM videos are supported', 415)
@@ -65,7 +66,7 @@ export async function uploadPostMedia(req, res) {
       )
     }
 
-    const videoMeta = await inspectPostVideoFile(req.file.path, req.file.mimetype)
+    const videoMeta = await inspectPostVideoFile(req.file.path, videoMime)
     const media = await saveUserPostMedia({
       filePath: req.file.path,
       userId: req.user.sub,
